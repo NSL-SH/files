@@ -19,6 +19,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"sync"
 	"time"
@@ -298,7 +299,7 @@ func (r *Registry) StartCopy(sources []string, dest string, policy fsop.Policy) 
 			// Overwrite onto the item's own folder resolves to the source itself.
 			// Copying it would open the source O_TRUNC before reading it and
 			// empty every file in it, so the item is already where it belongs.
-			if target == srcRel {
+			if sameFile(root, srcRel, target) {
 				continue
 			}
 			r.mu.Lock()
@@ -413,6 +414,25 @@ func (r *Registry) StartDelete(paths []string) (string, error) {
 		}
 		return nil
 	})
+}
+
+// sameFile reports whether a and b are the same file. Comparing the paths is
+// not enough: os.Root follows symlinks that stay inside the root, so a folder
+// reached through a link (or a hardlinked file) has another path but is still
+// the same file underneath.
+func sameFile(root *os.Root, a, b string) bool {
+	if a == b {
+		return true
+	}
+	ai, err := root.Stat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := root.Stat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(ai, bi)
 }
 
 // refuseIntoItself rejects copying or moving a directory into its own subtree.

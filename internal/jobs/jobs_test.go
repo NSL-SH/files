@@ -250,3 +250,31 @@ func TestFinishedJobsArePrunedEventually(t *testing.T) {
 		t.Errorf("States() = %+v; want the stale job pruned", got)
 	}
 }
+
+// The same folder reached through a symlink is still the source's own folder:
+// os.Root follows links inside the root, so comparing path strings is not
+// enough to see that the overwrite target is the source itself.
+func TestCopyOverwriteThroughASymlinkedFolderKeepsTheContent(t *testing.T) {
+	r, root := newReg(t)
+	write(t, root, "Documents/x.txt", "hello")
+	if err := os.Symlink("Documents", filepath.Join(root, "Link")); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct{ src, dest string }{
+		{"/Documents/x.txt", "/Link"},
+		{"/Link/x.txt", "/Documents"},
+	} {
+		id, err := r.StartCopy([]string{c.src}, c.dest, fsop.Overwrite)
+		if err != nil {
+			t.Fatalf("StartCopy %s -> %s: %v", c.src, c.dest, err)
+		}
+		if st := await(t, r, id); st.Phase != PhaseDone {
+			t.Fatalf("%s -> %s: phase = %s (%s); want done", c.src, c.dest, st.Phase, st.Error)
+		}
+		b, err := os.ReadFile(filepath.Join(root, "Documents", "x.txt"))
+		if err != nil || string(b) != "hello" {
+			t.Errorf("%s -> %s: Documents/x.txt = %q, %v; want %q", c.src, c.dest, b, err, "hello")
+		}
+	}
+}
