@@ -120,7 +120,7 @@ Use the Samba app and mount the share for anything bulk or structured.
 | `PGID` | Numeric gid that owns everything the app creates. | `1000` |
 | `DIR_MODE` | Mode for created directories, octal. | `0775` |
 | `FILE_MODE` | Mode for created files, octal. | `0664` |
-| `TZ` | Timezone for the timestamps shown in the UI. | host default |
+| `TZ` | Timezone of the container itself (e.g. log timestamps). It does not change the UI, which shows times in the browser's local timezone. | host default |
 | `HTTP_ADDR` | Listen address. | `:8080` |
 | `TRASH_RETENTION_DAYS` | Auto-purge trashed items older than this. `0` disables auto-purge. | `30` |
 | `TRASH_MAX_GB` | Purge oldest trashed items once the trash exceeds this. `0` disables the cap. | `0` |

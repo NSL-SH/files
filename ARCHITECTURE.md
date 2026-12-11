@@ -11,9 +11,11 @@ One container, one process, no database.
 │                                                             │
 │  internal/                                                  │
 │    config/    env parsing, the one place defaults live      │
+│    bootstrap/ create the sidebar roots at startup           │
 │    vfs/       the traversal-safe filesystem boundary        │
 │    ownership/ PUID:PGID + DIR_MODE/FILE_MODE application    │
 │    listing/   read a directory, classify, sort              │
+│    fsop/      copy/move primitives + conflict policy        │
 │    jobs/      background copy/move/delete + progress        │
 │    trash/     move-to-trash, restore, purge                 │
 │    upload/    tus server, staging, commit-on-complete       │
@@ -155,7 +157,7 @@ apps is worth more than a second discriminator that duplicates the status line.
 |---|---|
 | `GET /api/fs/list?path=&sort=&order=&hidden=` | One page of entries: name, kind (`file`/`dir`/`symlink`), size, mtime, mode, whether a thumbnail is available. Paginated by cursor — a Downloads folder with 200k files must not be one JSON blob. |
 | `GET /api/fs/stat?path=` | Single entry, for the details panel. |
-| `GET /api/fs/tree?path=&depth=1` | Directories only, for the sidebar tree. |
+| `GET /api/fs/tree?path=` | Directories only, for the sidebar tree: the immediate subdirectories of `path`, one level. |
 | `GET /api/fs/search?path=&q=` | Bounded subtree name search. |
 
 ### Read
