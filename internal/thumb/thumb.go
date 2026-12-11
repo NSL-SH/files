@@ -19,12 +19,10 @@ import (
 	"image"
 	"image/jpeg"
 	"io"
-	"io/fs"
 	"log"
 	"os"
 	"path"
 	"sort"
-	"strconv"
 	"sync"
 	"time"
 
@@ -304,12 +302,3 @@ func (c *Cache) evict() {
 		}
 	}
 }
-
-// Etag is a cache validator for a thumbnail, so a browser that already has one
-// gets a 304 instead of the bytes.
-func Etag(rel string, modTime time.Time, size int64, width int) string {
-	return `"` + key(rel, modTime, size, width)[:16] + `"`
-}
-
-var _ = strconv.Itoa
-var _ fs.FileInfo

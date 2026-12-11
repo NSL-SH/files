@@ -214,16 +214,6 @@ func (s *Store) List() ([]Item, error) {
 	return items, nil
 }
 
-// Size reports the total the trash is holding.
-func (s *Store) Size() int64 {
-	items, _ := s.List()
-	var total int64
-	for _, it := range items {
-		total += it.Size
-	}
-	return total
-}
-
 // Restore puts an item back where it came from.
 func (s *Store) Restore(id string, policy fsop.Policy) (string, error) {
 	s.mu.Lock()
