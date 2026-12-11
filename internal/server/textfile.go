@@ -24,6 +24,10 @@ func (s *Server) handleWriteText(w http.ResponseWriter, r *http.Request) {
 	if !s.requireFS(w) {
 		return
 	}
+	// Cap the body before decoding so an oversized save is rejected while
+	// reading rather than after buffering all of it. JSON escaping can grow the
+	// content up to 6x (\u00XX), plus room for the path and other fields.
+	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.EditMaxBytes*6+4096)
 	var body struct {
 		Path      string    `json:"path"`
 		Content   string    `json:"content"`

@@ -220,6 +220,16 @@ func (r *Registry) start(kind Kind, sources []string, dest string, work func(st 
 		}
 		r.mu.Unlock()
 		r.changed()
+
+		// Prune here, not only in States(): States runs only when someone is
+		// watching, so jobs driven by scripts with no tray open would otherwise
+		// stay in both maps for the life of the process.
+		time.AfterFunc(retain, func() {
+			r.mu.Lock()
+			delete(r.jobs, id)
+			delete(r.cancels, id)
+			r.mu.Unlock()
+		})
 	}()
 	return id, nil
 }

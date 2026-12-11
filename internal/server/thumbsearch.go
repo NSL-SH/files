@@ -24,8 +24,12 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 		width = 256
 	}
 
-	b, err := s.thumbs.Get(q.Get("path"), width)
+	b, err := s.thumbs.GetContext(r.Context(), q.Get("path"), width)
 	if err != nil {
+		if r.Context().Err() != nil {
+			// The client went away while queued; nobody reads the response.
+			return
+		}
 		if errors.Is(err, thumb.ErrUnsupported) {
 			// 415, not 500 or 404: the file is there, we just cannot decode it.
 			// The grid falls back to a kind icon on any non-200, so this is

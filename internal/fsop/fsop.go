@@ -176,6 +176,8 @@ func copyFile(root *os.Root, srcRel, destRel string, fi os.FileInfo, o ownership
 	if err != nil {
 		return err
 	}
+	// Guard for the error paths only; the success path closes explicitly below
+	// and checks the result. A second Close is a harmless no-op error.
 	defer dst.Close()
 
 	// Copy in chunks rather than io.Copy so progress and cancellation get a say
@@ -207,7 +209,10 @@ func copyFile(root *os.Root, srcRel, destRel string, fi os.FileInfo, o ownership
 		o.ApplyFile(dst)
 	}
 	_ = fi
-	return nil
+	// Some write failures (delayed-allocation ENOSPC/EDQUOT, NFS/SMB/FUSE
+	// write-back) surface only at close. Ignoring them would report a truncated
+	// copy as success, and Move would then delete the only good source.
+	return dst.Close()
 }
 
 // TreeSize walks a path and returns its total apparent size and file count.

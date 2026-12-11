@@ -38,6 +38,11 @@ func validName(name string) error {
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "that content is larger than the edit limit")
+			return false
+		}
 		writeErr(w, http.StatusBadRequest, "invalid body")
 		return false
 	}

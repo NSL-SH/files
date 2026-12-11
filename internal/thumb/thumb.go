@@ -12,6 +12,7 @@ package thumb
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -122,6 +123,15 @@ func key(rel string, modTime time.Time, size int64, width int) string {
 
 // Get returns a JPEG thumbnail, generating it if it is not cached.
 func (c *Cache) Get(virtual string, width int) ([]byte, error) {
+	return c.GetContext(context.Background(), virtual, width)
+}
+
+// GetContext is Get, but gives up waiting for a decode slot once ctx is done.
+//
+// A grid of thousands of uncached photos queues that many requests behind the
+// two-slot semaphore; when the browser navigates away and cancels them, they
+// must leave the queue rather than decode images nobody will read.
+func (c *Cache) GetContext(ctx context.Context, virtual string, width int) ([]byte, error) {
 	rel, err := c.fs.Clean(virtual)
 	if err != nil {
 		return nil, err
@@ -147,12 +157,19 @@ func (c *Cache) Get(virtual string, width int) ([]byte, error) {
 		return b, nil
 	}
 
-	c.sem <- struct{}{}
+	select {
+	case c.sem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	defer func() { <-c.sem }()
 
 	// Another request may have generated it while we waited for the semaphore.
 	if b, err := root.ReadFile(cacheRel); err == nil {
 		return b, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	b, err := c.generate(rel, width)
