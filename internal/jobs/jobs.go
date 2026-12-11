@@ -295,6 +295,12 @@ func (r *Registry) StartCopy(sources []string, dest string, policy fsop.Policy) 
 			if err != nil {
 				return err
 			}
+			// Overwrite onto the item's own folder resolves to the source itself.
+			// Copying it would open the source O_TRUNC before reading it and
+			// empty every file in it, so the item is already where it belongs.
+			if target == srcRel {
+				continue
+			}
 			r.mu.Lock()
 			st.Message = name
 			r.mu.Unlock()

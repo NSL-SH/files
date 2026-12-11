@@ -112,6 +112,32 @@ func TestCopyIntoItselfIsRefusedBeforeTheJobStarts(t *testing.T) {
 	}
 }
 
+// Pasting a copy back into the folder it came from with "overwrite" resolves
+// the destination to the source itself. Opening it O_TRUNC for writing would
+// empty the file before it is read, so the item must be left alone.
+func TestCopyOverwriteOntoItselfKeepsTheContent(t *testing.T) {
+	r, root := newReg(t)
+	write(t, root, "Documents/x.txt", "hello")
+	write(t, root, "Documents/proj/a.txt", "aaa")
+
+	id, err := r.StartCopy([]string{"/Documents/x.txt", "/Documents/proj"}, "/Documents", fsop.Overwrite)
+	if err != nil {
+		t.Fatalf("StartCopy: %v", err)
+	}
+	if st := await(t, r, id); st.Phase != PhaseDone {
+		t.Fatalf("phase = %s (%s); want done", st.Phase, st.Error)
+	}
+	for rel, want := range map[string]string{
+		"Documents/x.txt":      "hello",
+		"Documents/proj/a.txt": "aaa",
+	} {
+		b, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil || string(b) != want {
+			t.Errorf("%s = %q, %v; want %q", rel, b, err, want)
+		}
+	}
+}
+
 func TestMoveRelocatesAndLeavesNothingBehind(t *testing.T) {
 	r, root := newReg(t)
 	write(t, root, "Documents/note.txt", "hi")
