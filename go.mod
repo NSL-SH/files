@@ -2,7 +2,7 @@ module github.com/yundera/files
 
 go 1.26.0
 
-require github.com/go-chi/chi/v5 v5.4.0
+require github.com/go-chi/chi/v5 v5.5.0
 
 require (
 	github.com/coder/websocket v1.8.15
