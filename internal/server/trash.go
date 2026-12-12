@@ -4,7 +4,6 @@ import (
 	"net/http"
 
 	"github.com/yundera/files/internal/fsop"
-	"github.com/yundera/files/internal/trash"
 )
 
 func (s *Server) requireTrash(w http.ResponseWriter) bool {
@@ -95,8 +94,6 @@ func (s *Server) handleTrashEmpty(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
-
-var _ = trash.Item{}
 
 func parentOf(p string) string {
 	for i := len(p) - 1; i > 0; i-- {

@@ -21,7 +21,6 @@ package upload
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -290,5 +289,3 @@ func (m *Manager) collectAbandoned() {
 		sweep()
 	}
 }
-
-var _ = fs.ErrNotExist

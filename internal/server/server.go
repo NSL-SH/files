@@ -67,7 +67,7 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 		s.jobs = jobs.New(vf, cfg, s.trash)
 
 		s.hub.JobsSnapshot = func() any { return s.jobs.States() }
-		s.hub.TrashSnapshot = func() any { items, _ := s.trash.List(); return items }
+		s.hub.TrashSnapshot = s.trashItems
 
 		// A phase change is broadcast immediately — a job finishing must never
 		// be delayed. Byte-level progress is throttled to maison's 300ms, which
@@ -194,7 +194,18 @@ func (s *Server) broadcastJobs() {
 }
 
 func (s *Server) broadcastTrash() {
-	s.hub.BroadcastLazy(live.ChannelTrash, func() any { items, _ := s.trash.List(); return items })
+	s.hub.BroadcastLazy(live.ChannelTrash, s.trashItems)
+}
+
+// trashItems produces the trash payload for the live channel. trash.List
+// already treats a missing trash dir as empty, so an error here is a real I/O
+// failure: it is logged, and subscribers still get whatever List returned.
+func (s *Server) trashItems() any {
+	items, err := s.trash.List()
+	if err != nil {
+		log.Printf("trash: list: %v", err)
+	}
+	return items
 }
 
 // broadcastDir tells open listings that a directory changed.

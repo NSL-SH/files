@@ -10,7 +10,6 @@ package search
 import (
 	"context"
 	"io/fs"
-	"path"
 	"sort"
 	"strings"
 	"time"
@@ -162,5 +161,3 @@ func ext(name string) string {
 	}
 	return strings.ToLower(name[i+1:])
 }
-
-var _ = path.Join

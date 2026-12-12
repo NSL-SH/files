@@ -154,11 +154,11 @@ func copyTree(root *os.Root, srcRel, destRel string, o ownership.Owner, prog Pro
 		return root.Symlink(target, destRel)
 
 	default:
-		return copyFile(root, srcRel, destRel, fi, o, prog, done)
+		return copyFile(root, srcRel, destRel, o, prog, done)
 	}
 }
 
-func copyFile(root *os.Root, srcRel, destRel string, fi os.FileInfo, o ownership.Owner, prog Progress, done *int64) error {
+func copyFile(root *os.Root, srcRel, destRel string, o ownership.Owner, prog Progress, done *int64) error {
 	src, err := root.Open(srcRel)
 	if err != nil {
 		return err
@@ -208,7 +208,6 @@ func copyFile(root *os.Root, srcRel, destRel string, fi os.FileInfo, o ownership
 	if !saved.Restore(dst) {
 		o.ApplyFile(dst)
 	}
-	_ = fi
 	// Some write failures (delayed-allocation ENOSPC/EDQUOT, NFS/SMB/FUSE
 	// write-back) surface only at close. Ignoring them would report a truncated
 	// copy as success, and Move would then delete the only good source.
