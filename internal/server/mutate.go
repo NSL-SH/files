@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"mime"
 	"net/http"
 	"os"
 	"path"
@@ -36,7 +37,16 @@ func validName(name string) error {
 	return nil
 }
 
+// decode reads a JSON body.
+//
+// The declared type is checked, not just the bytes: a cross-site HTML form can
+// POST a text/plain body that happens to parse as JSON without a preflight,
+// whereas application/json forces one, which this server never answers.
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		writeErr(w, http.StatusUnsupportedMediaType, "the request body must be application/json")
+		return false
+	}
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {

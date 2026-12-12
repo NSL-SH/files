@@ -216,11 +216,22 @@ func (s *Store) List() ([]Item, error) {
 
 // Restore puts an item back where it came from.
 func (s *Store) Restore(id string, policy fsop.Policy) (string, error) {
+	// The id comes from the client and is joined onto a path that bypasses
+	// Clean, exactly as in Delete.
+	if !validID(id) {
+		return "", fmt.Errorf("invalid trash id")
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	item, err := s.readMeta(id)
 	if err != nil {
+		return "", fmt.Errorf("no such trash item")
+	}
+	// The name is joined onto the payload path, which also bypasses Clean. Put
+	// always records a single path segment, so anything else is not ours.
+	if item.Name == "" || item.Name == "." || item.Name == ".." || strings.ContainsAny(item.Name, `/\`) {
 		return "", fmt.Errorf("no such trash item")
 	}
 	// The recorded path came from a Clean at delete time, but it has been on

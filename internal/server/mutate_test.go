@@ -16,6 +16,7 @@ import (
 func post(t *testing.T, h http.Handler, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json") // as web/src/lib/api.ts sends it
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec

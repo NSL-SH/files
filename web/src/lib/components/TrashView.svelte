@@ -88,7 +88,7 @@
             class="ghost danger"
             onclick={() => {
               confirmingEmpty = false
-              guard(() => api.post('/api/trash/empty'))
+              guard(() => api.post('/api/trash/empty', {}))
             }}>Are you sure?</button
           >
         {/if}

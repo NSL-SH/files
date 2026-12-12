@@ -88,6 +88,12 @@ func (s *Server) handleTrashEmpty(w http.ResponseWriter, r *http.Request) {
 	if !s.requireTrash(w) {
 		return
 	}
+	// No fields, but decoded anyway so the route gets the same Content-Type
+	// check as every other mutation: this is the most destructive one.
+	var body struct{}
+	if !decode(w, r, &body) {
+		return
+	}
 	if err := s.trash.Empty(); err != nil {
 		fsError(w, err)
 		return

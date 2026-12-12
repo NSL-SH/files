@@ -140,9 +140,16 @@ func (h *Hub) remove(c *client) {
 // ServeWS upgrades and runs the two pumps for one client.
 func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	// OriginPatterns "*" because the app is reached on several hostnames (the
-	// gateway domain plus its ip.<zone>/sslip.io spellings) and sits behind a gate
-	// that has already authenticated the request. The socket exposes no mutation
-	// — it is subscribe-only — so origin is not the control that matters here.
+	// gateway domain plus its ip.<zone>/sslip.io spellings) and no list of them
+	// is configured. The snapshots still carry deleted files' names and paths,
+	// so a page on another origin — including a sibling app on the same gateway
+	// domain, which the gate cookie reaches — must not be able to read them.
+	// Fetch metadata says that regardless of hostname; a browser that sends none
+	// is let through as before.
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		http.Error(w, "cross-origin websocket refused", http.StatusForbidden)
+		return
+	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: []string{"*"}})
 	if err != nil {
 		return
