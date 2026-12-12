@@ -249,3 +249,27 @@ func TestTusUploadRoundTripThroughTheRouter(t *testing.T) {
 	}
 	t.Fatal("the upload never landed at its destination")
 }
+
+// Behind AppShield the app speaks plain HTTP while the browser speaks https. The
+// creation Location must follow X-Forwarded-Proto/Host, or every PATCH after it
+// is blocked as mixed content and no upload ever completes (fixed in 8aa638a).
+func TestTusLocationFollowsForwardedHeaders(t *testing.T) {
+	h, _ := newFSServer(t)
+	meta := "filename " + base64.StdEncoding.EncodeToString([]byte("up.bin")) +
+		",dest " + base64.StdEncoding.EncodeToString([]byte("/Documents"))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/tus/", nil)
+	req.Header.Set("Tus-Resumable", "1.0.0")
+	req.Header.Set("Upload-Length", "4")
+	req.Header.Set("Upload-Metadata", meta)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Header.Set("X-Forwarded-Host", "files.example")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s; want 201", rec.Code, rec.Body.String())
+	}
+	if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, "https://files.example/api/tus/") {
+		t.Errorf("Location = %q; want https://files.example/api/tus/<id>", loc)
+	}
+}

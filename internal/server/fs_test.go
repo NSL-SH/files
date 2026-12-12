@@ -24,7 +24,7 @@ func newFSServer(t *testing.T) (http.Handler, string) {
 	if err := os.WriteFile(filepath.Join(root, "Documents", "note.txt"), []byte("hello"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return New(config.Config{DataRoot: root}, fstest.MapFS{}), root
+	return New(config.Config{DataRoot: root, PUID: -1, PGID: -1, DirMode: 0o755, FileMode: 0o644}, fstest.MapFS{}), root
 }
 
 func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {

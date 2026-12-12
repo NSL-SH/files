@@ -14,7 +14,7 @@ import (
 // data root and no UI. fstest.MapFS{} stands in for "vite has not run".
 func newServer(t *testing.T) http.Handler {
 	t.Helper()
-	return New(config.Config{DataRoot: t.TempDir()}, fstest.MapFS{})
+	return New(config.Config{DataRoot: t.TempDir(), PUID: -1, PGID: -1, DirMode: 0o755, FileMode: 0o644}, fstest.MapFS{})
 }
 
 func call(t *testing.T, h http.Handler, method, path string) (int, string) {
