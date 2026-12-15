@@ -8,7 +8,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GO_IMAGE=golang:1.26
-NODE_IMAGE=node:22
+# Same image as the Dockerfile ui stage (and web/package.json engines).
+NODE_IMAGE=node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
 
 go_run() { docker run --rm -v "$ROOT:/src" -w /src -e GOFLAGS=-mod=mod "$GO_IMAGE" "$@"; }
 
@@ -33,7 +34,7 @@ EOF
 }
 
 case "${1:-all}" in
-  web)   node_run npm install --no-audit --no-fund && node_run npm run build ;;
+  web)   node_run npm ci --no-audit --no-fund && node_run npm run build ;;
   go)    go_run go build ./... ;;
   test)  go_run go vet ./... && go_run go test ./... ;;
   check) node_run npm run check ;;
@@ -41,7 +42,7 @@ case "${1:-all}" in
   all)
     # Order is not arbitrary: vite writes the directory that //go:embed reads, so
     # a `go build` before `npm run build` embeds the placeholder index.html.
-    node_run npm install --no-audit --no-fund
+    node_run npm ci --no-audit --no-fund
     node_run npm run build
     go_run go build ./...
     go_run go vet ./...

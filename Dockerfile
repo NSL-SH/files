@@ -1,10 +1,12 @@
 # syntax=docker/dockerfile:1
 
 # 1) Build the Svelte UI -> internal/ui/dist
-FROM node:lts-slim AS ui
+# Node major matches web/package.json engines and dev/build.sh; the digest pins
+# the exact image so two builds of one commit use the same toolchain.
+FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS ui
 WORKDIR /src/web
-COPY web/package.json web/package-lock.json* ./
-RUN npm install --no-audit --no-fund
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build   # writes to /src/internal/ui/dist
 
