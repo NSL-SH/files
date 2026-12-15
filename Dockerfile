@@ -26,7 +26,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /files ./cmd/files
 #                    HTTPS call fail with an opaque x509 error
 #   tzdata           TZ names the timezone shown in the UI; without the database
 #                    every zone silently resolves to UTC
-FROM alpine:3.20
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates tzdata
 COPY --from=backend /files /files
 EXPOSE 8080
