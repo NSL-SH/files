@@ -11,7 +11,8 @@ COPY web/ ./
 RUN npm run build   # writes to /src/internal/ui/dist
 
 # 2) Build the Go binary with the UI embedded
-FROM golang:1.26-alpine AS backend
+# The digest pins the exact toolchain image, as for node above.
+FROM golang:1.26-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS backend
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -28,8 +29,11 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /files ./cmd/files
 #                    HTTPS call fail with an opaque x509 error
 #   tzdata           TZ names the timezone shown in the UI; without the database
 #                    every zone silently resolves to UTC
-FROM alpine:3.25
-RUN apk add --no-cache ca-certificates tzdata
+# The base digest and the package versions pin what ships, so two builds of one
+# commit carry the same CA bundle and zone database. Versions are those of the
+# alpine v3.25 main repository; bump them together with the digest.
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+RUN apk add --no-cache ca-certificates=20261020-r0 tzdata=2026f-r0
 COPY --from=backend /files /files
 EXPOSE 8080
 ENTRYPOINT ["/files"]
