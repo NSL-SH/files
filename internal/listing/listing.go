@@ -107,13 +107,40 @@ func Read(f *vfs.FS, virtual string, opt Options) (*Page, error) {
 		return nil, errors.New("not a directory")
 	}
 
-	entries := make([]Entry, 0, 128)
-	truncated := false
+	entries, truncated, err := readEntries(f, dir, rel, opt.Hidden)
+	if err != nil {
+		return nil, err
+	}
+
+	sortEntries(entries, opt.Sort, opt.Desc)
+
+	offset, end := window(opt, len(entries))
+
+	page := &Page{
+		Path:      "/" + strings.TrimPrefix(rel, "."),
+		Entries:   entries[offset:end],
+		Total:     len(entries),
+		Truncated: truncated,
+	}
+	if page.Path == "/" || rel == "." {
+		page.Path = "/"
+	}
+	if end < len(entries) {
+		page.Cursor = strconv.Itoa(end)
+	}
+	return page, nil
+}
+
+// readEntries reads the open directory rel in batches of readBatch, up to
+// MaxEntries. Dotfiles are skipped unless hidden is set. truncated reports that
+// the cap was reached and the listing is incomplete.
+func readEntries(f *vfs.FS, dir *os.File, rel string, hidden bool) (entries []Entry, truncated bool, err error) {
+	entries = make([]Entry, 0, 128)
 	for len(entries) < MaxEntries {
 		batch, err := dir.ReadDir(readBatch)
 		for _, de := range batch {
 			name := de.Name()
-			if !opt.Hidden && strings.HasPrefix(name, ".") {
+			if !hidden && strings.HasPrefix(name, ".") {
 				continue
 			}
 			childRel := path.Join(rel, name)
@@ -131,47 +158,13 @@ func Read(f *vfs.FS, virtual string, opt Options) (*Page, error) {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if len(batch) == 0 {
 			break
 		}
 	}
-	if len(entries) >= MaxEntries {
-		truncated = true
-	}
-
-	sortEntries(entries, opt.Sort, opt.Desc)
-
-	limit := opt.Limit
-	if limit <= 0 {
-		limit = DefaultLimit
-	}
-	if limit > MaxLimit {
-		limit = MaxLimit
-	}
-	offset := decodeCursor(opt.Cursor)
-	if offset > len(entries) {
-		offset = len(entries)
-	}
-	end := offset + limit
-	if end > len(entries) {
-		end = len(entries)
-	}
-
-	page := &Page{
-		Path:      "/" + strings.TrimPrefix(rel, "."),
-		Entries:   entries[offset:end],
-		Total:     len(entries),
-		Truncated: truncated,
-	}
-	if page.Path == "/" || rel == "." {
-		page.Path = "/"
-	}
-	if end < len(entries) {
-		page.Cursor = strconv.Itoa(end)
-	}
-	return page, nil
+	return entries, len(entries) >= MaxEntries, nil
 }
 
 func toEntry(de os.DirEntry, childRel string) Entry {
@@ -243,6 +236,27 @@ func sortEntries(entries []Entry, key string, desc bool) {
 		}
 		return less(a, b)
 	})
+}
+
+// window returns the bounds of the page of n sorted entries that opt asks for:
+// the limit clamped to DefaultLimit and MaxLimit, the cursor and end to n.
+func window(opt Options, n int) (offset, end int) {
+	limit := opt.Limit
+	if limit <= 0 {
+		limit = DefaultLimit
+	}
+	if limit > MaxLimit {
+		limit = MaxLimit
+	}
+	offset = decodeCursor(opt.Cursor)
+	if offset > n {
+		offset = n
+	}
+	end = offset + limit
+	if end > n {
+		end = n
+	}
+	return offset, end
 }
 
 func decodeCursor(c string) int {
