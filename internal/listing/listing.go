@@ -152,7 +152,7 @@ func readEntries(f *vfs.FS, dir *os.File, rel string, hidden bool) (entries []En
 			if f.Hidden(childRel) {
 				continue
 			}
-			entries = append(entries, toEntry(de, childRel))
+			entries = append(entries, ToEntry(de, childRel))
 		}
 		if err == io.EOF {
 			break
@@ -167,7 +167,10 @@ func readEntries(f *vfs.FS, dir *os.File, rel string, hidden bool) (entries []En
 	return entries, len(entries) >= MaxEntries, nil
 }
 
-func toEntry(de os.DirEntry, childRel string) Entry {
+// ToEntry converts a directory entry at childRel (relative to the root) into an
+// Entry. Exported so search results are built by the same rules as a listing.
+// os.DirEntry is an alias of fs.DirEntry, so fs.WalkDir entries are accepted.
+func ToEntry(de os.DirEntry, childRel string) Entry {
 	e := Entry{
 		Name: de.Name(),
 		Path: "/" + childRel,

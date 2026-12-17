@@ -107,27 +107,7 @@ func Run(f *vfs.FS, cfg config.Config, virtual, q string) (*Result, error) {
 		}
 
 		if strings.Contains(strings.ToLower(name), needle) {
-			e := listing.Entry{
-				Name: name,
-				Path: "/" + p,
-				Kind: listing.KindFile,
-			}
-			switch {
-			case d.Type()&fs.ModeSymlink != 0:
-				e.Kind = listing.KindSymlink
-			case d.IsDir():
-				e.Kind = listing.KindDir
-			}
-			if fi, err := d.Info(); err == nil {
-				e.Size = fi.Size()
-				e.ModTime = fi.ModTime().UTC()
-				e.Mode = fi.Mode().String()
-			}
-			if e.Kind != listing.KindDir {
-				e.Ext = ext(name)
-				e.Thumb = listing.Thumbable(e.Ext)
-			}
-			res.Entries = append(res.Entries, e)
+			res.Entries = append(res.Entries, listing.ToEntry(d, p))
 			if len(res.Entries) >= MaxResults {
 				res.Truncated = true
 				return fs.SkipAll
@@ -152,12 +132,4 @@ func Run(f *vfs.FS, cfg config.Config, virtual, q string) (*Result, error) {
 	res.Elapsed = time.Since(start)
 	res.ElapsedMs = res.Elapsed.Milliseconds()
 	return res, nil
-}
-
-func ext(name string) string {
-	i := strings.LastIndexByte(name, '.')
-	if i <= 0 || i == len(name)-1 {
-		return ""
-	}
-	return strings.ToLower(name[i+1:])
 }
