@@ -5,6 +5,7 @@
   import type { Entry, TextDoc } from '../types'
   import { media } from '../media.svelte'
   import Icon from './Icon.svelte'
+  import ViewerBar from './ViewerBar.svelte'
 
   // CodeMirror and its language modes are ~800 kB, and marked + DOMPurify add
   // more. Importing them statically would put all of it in the initial bundle,
@@ -120,9 +121,8 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="editor">
-  <div class="bar">
-    <span class="name one-line">{entry.name}{dirty ? ' •' : ''}</span>
-    <div class="right">
+  <ViewerBar name={`${entry.name}${dirty ? ' •' : ''}`}>
+    {#snippet right()}
       {#if isMarkdown}
         <button class="ghost" onclick={() => (preview = !preview)}>
           {preview ? 'Hide preview' : 'Preview'}
@@ -134,8 +134,8 @@
       <button class="ghost close" onclick={tryClose} aria-label="Close">
         {#if media.mobile}<Icon name="close" />{:else}Close{/if}
       </button>
-    </div>
-  </div>
+    {/snippet}
+  </ViewerBar>
 
   {#if syntaxError}
     <div class="syntax" role="alert">
@@ -165,22 +165,6 @@
     flex-direction: column;
     height: 100%;
     background: var(--surface);
-  }
-  .bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.625rem 1rem;
-    border-bottom: 1px solid var(--border);
-  }
-  .name {
-    font-weight: 600;
-  }
-  .right {
-    display: flex;
-    gap: 0.5rem;
-    flex-shrink: 0;
   }
   .ghost,
   .primary {
@@ -260,9 +244,10 @@
     border-left: 0;
   }
   @media (max-width: 768px) {
-    .bar {
+    /* Three buttons on a phone: the editor's bar packs them tighter. The
+       element selector outranks ViewerBar's own .bar rule whatever the order. */
+    .editor > :global(div.bar) {
       gap: 0.5rem;
-      padding: calc(0.25rem + env(safe-area-inset-top)) 0.5rem 0.25rem 1rem;
     }
     .ghost,
     .primary {

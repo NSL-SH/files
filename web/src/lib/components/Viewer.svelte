@@ -5,6 +5,7 @@
   import { iconFor } from '../icons'
   import type { Entry, TextDoc } from '../types'
   import Icon from './Icon.svelte'
+  import ViewerBar from './ViewerBar.svelte'
 
   interface Props {
     entry: Entry
@@ -155,17 +156,16 @@
   {#if kind === 'text' && doc}
     <TextEditor {entry} {doc} {onclose} {onstatus} />
   {:else}
-    <div class="bar">
-      <span class="name one-line">{entry.name}</span>
-      <div class="right">
+    <ViewerBar name={entry.name}>
+      {#snippet right()}
         <a class="ghost" href={rawUrl(entry.path)} download={entry.name} aria-label="Download">
           <span class="label">Download</span><span class="glyph"><Icon name="download" /></span>
         </a>
         <button class="ghost" onclick={onclose} aria-label="Close">
           <span class="label">Close</span><span class="glyph"><Icon name="close" /></span>
         </button>
-      </div>
-    </div>
+      {/snippet}
+    </ViewerBar>
 
     <div
       class="body"
@@ -230,22 +230,6 @@
   }
   .viewer.full {
     inset: 2vh 2vw;
-  }
-  .bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.625rem 1rem;
-    border-bottom: 1px solid var(--border);
-  }
-  .name {
-    font-weight: 600;
-  }
-  .right {
-    display: flex;
-    gap: 0.5rem;
-    flex-shrink: 0;
   }
   .ghost,
   .primary {
@@ -335,10 +319,8 @@
       bottom: auto;
       height: var(--vvh, 100dvh);
     }
-    .bar {
-      padding: calc(0.25rem + env(safe-area-inset-top)) 0.5rem 0.25rem 1rem;
-    }
-    .bar .ghost {
+    /* The only .ghost buttons here are the bar's. */
+    .ghost {
       display: inline-flex;
       align-items: center;
       justify-content: center;
