@@ -36,6 +36,7 @@ func TestTextEditorErrorsMapToTheirStatuses(t *testing.T) {
 	put := func(path, content string, base time.Time) *httptest.ResponseRecorder {
 		b, _ := json.Marshal(map[string]any{"path": path, "content": content, "baseMtime": base})
 		req := httptest.NewRequest(http.MethodPut, "/api/file/text", strings.NewReader(string(b)))
+		req.Header.Set("Content-Type", "application/json") // as web/src/lib/api.ts sends it
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		return rec
