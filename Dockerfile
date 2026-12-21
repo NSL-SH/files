@@ -27,8 +27,8 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /files ./cmd/files
 # binary plus two things it genuinely needs:
 #   ca-certificates  nothing outbound today, but a bare image makes any future
 #                    HTTPS call fail with an opaque x509 error
-#   tzdata           TZ names the timezone shown in the UI; without the database
-#                    every zone silently resolves to UTC
+#   tzdata           TZ names the container's timezone (log timestamps); without
+#                    the database every zone silently resolves to UTC
 # The base digest and the package versions pin what ships, so two builds of one
 # commit carry the same CA bundle and zone database. Versions are those of the
 # alpine v3.25 main repository; bump them together with the digest.

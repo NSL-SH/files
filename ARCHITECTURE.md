@@ -227,7 +227,7 @@ tus 1.0.0 at `/api/tus/`, plus the standard tus headers on `OPTIONS`. See below.
 ### Misc
 
 `GET /api/health` — the one route the gate lets through unauthenticated.
-`GET /api/config` — roots, limits and feature flags, so the UI does not hardcode
+`GET /api/config` — limits and feature flags, so the UI does not hardcode
 what the server was configured with.
 
 ---
@@ -238,9 +238,9 @@ Trash lives **inside the app's own folder**, at `${STATE_DIR}/trash`:
 
 ```
 /DATA/AppData/files/trash/
-  01JC8F.../            one trashed item
-    meta.json           {originalPath, name, isDir, size, mode, uid, gid, deletedAt}
-    payload/<name>      the file or directory itself, original basename kept
+  20261221T154324Z-1a2b3c4d/  one trashed item
+    meta.json                 {id, originalPath, name, isDir, size, count, deletedAt}
+    payload/<name>            the file or directory itself, original basename kept
 ```
 
 Per-item metadata rather than one index file: two concurrent deletes then never
