@@ -21,8 +21,6 @@ let nextId = 1
 
 class UploadQueue {
   items = $state<UploadItem[]>([])
-  /** Set false by /api/config when the server could not open its staging area. */
-  enabled = $state(true)
 
   #handles = new Map<string, tus.Upload>()
 

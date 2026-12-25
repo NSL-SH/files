@@ -54,10 +54,8 @@ func TestStateDirDefaultsInsideTheDataRoot(t *testing.T) {
 	if !c.StateDirInsideRoot() {
 		t.Error("the default StateDir must report as inside the data root")
 	}
-	for _, sub := range []string{c.TrashDir(), c.ThumbDir(), c.UploadDir()} {
-		if filepath.Dir(sub) != c.StateDir() {
-			t.Errorf("%q is not directly under StateDir %q", sub, c.StateDir())
-		}
+	if sub := c.UploadDir(); filepath.Dir(sub) != c.StateDir() {
+		t.Errorf("%q is not directly under StateDir %q", sub, c.StateDir())
 	}
 }
 

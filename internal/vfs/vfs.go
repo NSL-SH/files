@@ -177,24 +177,6 @@ func (f *FS) Open(virtual string) (*os.File, error) {
 	return f.root.Open(rel)
 }
 
-// OpenFile opens a file with explicit flags and permissions.
-func (f *FS) OpenFile(virtual string, flag int, perm os.FileMode) (*os.File, error) {
-	rel, err := f.Clean(virtual)
-	if err != nil {
-		return nil, err
-	}
-	return f.root.OpenFile(rel, flag, perm)
-}
-
-// Stat follows symlinks.
-func (f *FS) Stat(virtual string) (fs.FileInfo, error) {
-	rel, err := f.Clean(virtual)
-	if err != nil {
-		return nil, err
-	}
-	return f.root.Stat(rel)
-}
-
 // Lstat reports on the link itself, which is what a listing wants: a symlink
 // should be shown as a symlink rather than silently rendered as its target.
 func (f *FS) Lstat(virtual string) (fs.FileInfo, error) {
@@ -212,51 +194,6 @@ func (f *FS) Mkdir(virtual string, perm os.FileMode) error {
 		return err
 	}
 	return f.root.Mkdir(rel, perm)
-}
-
-// MkdirAll creates a directory and any missing parents.
-func (f *FS) MkdirAll(virtual string, perm os.FileMode) error {
-	rel, err := f.Clean(virtual)
-	if err != nil {
-		return err
-	}
-	return f.root.MkdirAll(rel, perm)
-}
-
-// Remove removes one file or empty directory.
-func (f *FS) Remove(virtual string) error {
-	rel, err := f.Clean(virtual)
-	if err != nil {
-		return err
-	}
-	return f.root.Remove(rel)
-}
-
-// RemoveAll removes a tree. Used by the trash purge; user-facing deletes go to
-// the trash instead.
-func (f *FS) RemoveAll(virtual string) error {
-	rel, err := f.Clean(virtual)
-	if err != nil {
-		return err
-	}
-	return f.root.RemoveAll(rel)
-}
-
-// Rename moves within the root. Both ends are validated.
-//
-// This is the primitive behind delete-to-trash, upload commit and atomic save,
-// all three of which assume source and destination share a filesystem. See
-// IsCrossDevice for what happens when that stops being true.
-func (f *FS) Rename(oldVirtual, newVirtual string) error {
-	oldRel, err := f.Clean(oldVirtual)
-	if err != nil {
-		return err
-	}
-	newRel, err := f.Clean(newVirtual)
-	if err != nil {
-		return err
-	}
-	return f.root.Rename(oldRel, newRel)
 }
 
 // IsCrossDevice reports whether err is the kernel refusing a rename across

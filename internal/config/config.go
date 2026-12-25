@@ -50,10 +50,6 @@ type Config struct {
 	DirMode  os.FileMode
 	FileMode os.FileMode
 
-	// TZ affects display only. The API speaks RFC 3339 UTC and the browser
-	// formats.
-	TZ string
-
 	// TrashRetention purges trashed items older than this. Zero disables it.
 	TrashRetention time.Duration
 	// TrashMaxBytes purges oldest-first once the trash exceeds this. Zero disables it.
@@ -86,7 +82,6 @@ func FromEnv() Config {
 		PGID:     envInt("PGID", 1000),
 		DirMode:  envMode("DIR_MODE", 0o775),
 		FileMode: envMode("FILE_MODE", 0o664),
-		TZ:       os.Getenv("TZ"),
 
 		TrashRetention: time.Duration(envInt("TRASH_RETENTION_DAYS", 30)) * 24 * time.Hour,
 		TrashMaxBytes:  int64(envInt("TRASH_MAX_GB", 0)) << 30,
@@ -114,12 +109,6 @@ func (c Config) StateDir() string {
 	}
 	return filepath.Join(c.DataRoot, "AppData", "files")
 }
-
-// TrashDir holds one directory per trashed item: meta.json plus the payload.
-func (c Config) TrashDir() string { return filepath.Join(c.StateDir(), "trash") }
-
-// ThumbDir holds the generated thumbnail cache, keyed by path+mtime+size+width.
-func (c Config) ThumbDir() string { return filepath.Join(c.StateDir(), "thumbs") }
 
 // UploadDir holds in-flight tus uploads until they are committed by rename.
 func (c Config) UploadDir() string { return filepath.Join(c.StateDir(), "uploads") }

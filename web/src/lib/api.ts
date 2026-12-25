@@ -46,7 +46,6 @@ export const api = {
   get: <T>(path: string, signal?: AbortSignal) => req<T>('GET', path, undefined, signal),
   post: <T>(path: string, body?: unknown) => req<T>('POST', path, body),
   put: <T>(path: string, body?: unknown) => req<T>('PUT', path, body),
-  del: <T>(path: string, body?: unknown) => req<T>('DELETE', path, body),
 }
 
 /** URL of a cached thumbnail. The server folds the source's mtime and size into

@@ -17,7 +17,6 @@ export interface JobState {
 
 class LiveState {
   jobs = $state<JobState[]>([])
-  connected = $state(false)
 
   #socket: WebSocket | null = null
   #retry = 0
@@ -29,7 +28,6 @@ class LiveState {
     this.#socket = sock
 
     sock.onopen = () => {
-      this.connected = true
       this.#retry = 0
       for (const ch of ['jobs', 'trash', 'dir']) {
         sock.send(JSON.stringify({ type: 'subscribe', channel: ch }))
@@ -60,7 +58,6 @@ class LiveState {
       }
     }
     sock.onclose = () => {
-      this.connected = false
       this.#socket = null
       // Back off to a ceiling rather than hammering a server that is restarting.
       this.#retry = Math.min(this.#retry + 1, 6)

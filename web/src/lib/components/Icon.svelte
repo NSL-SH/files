@@ -70,11 +70,9 @@
     ],
     trash: ['M4.5 7h15', 'M9.5 7V4.5h5V7', 'M6.5 7l1 12.5h9l1-12.5'],
     check: ['M5 12.5 10 17.5 19 7'],
-    chevronLeft: ['M14.5 5.5 8 12l6.5 6.5'],
   }
 
   export type IconName = keyof typeof glyphs
-  export { glyphs }
 </script>
 
 <script lang="ts">
