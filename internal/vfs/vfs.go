@@ -43,6 +43,9 @@ var (
 	// Kept distinct from ErrInvalidPath so a handler can answer 404 rather than
 	// 400 — the state dir should look absent, not rejected.
 	ErrHidden = errors.New("path is not available")
+
+	// ErrNotRegular is returned by Open for a named pipe, socket or device.
+	ErrNotRegular = errors.New("not a regular file")
 )
 
 // FS is a confined view of one directory tree.
@@ -168,11 +171,22 @@ func (f *FS) Root() *os.Root { return f.root }
 // "AppData/files". The trash and upload packages build their paths from it.
 func (f *FS) StateRel() string { return f.stateRel }
 
-// Open opens a file for reading.
+// Open opens a file or directory for reading.
+//
+// Anything else is refused before the open: opening a named pipe blocks until a
+// writer appears, which may be never, and no request context can interrupt it.
+// Stat follows symlinks, so a link to a regular file still opens.
 func (f *FS) Open(virtual string) (*os.File, error) {
 	rel, err := f.Clean(virtual)
 	if err != nil {
 		return nil, err
+	}
+	fi, err := f.root.Stat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() && !fi.IsDir() {
+		return nil, ErrNotRegular
 	}
 	return f.root.Open(rel)
 }

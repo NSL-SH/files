@@ -80,6 +80,9 @@ func (s *Store) changed() {
 	}
 }
 
+// idTime is the layout of the timestamp that starts every id.
+const idTime = "20060102T150405Z"
+
 // newID returns a time-ordered, filesystem-safe id.
 //
 // The timestamp prefix means a lexical sort of the directory is a chronological
@@ -88,7 +91,7 @@ func (s *Store) changed() {
 func newID(now time.Time) string {
 	var b [4]byte
 	_, _ = rand.Read(b[:])
-	return now.UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(b[:])
+	return now.UTC().Format(idTime) + "-" + hex.EncodeToString(b[:])
 }
 
 // Put moves a virtual path into the trash.
@@ -196,19 +199,23 @@ func (s *Store) readMeta(id string) (Item, error) {
 	return item, nil
 }
 
-// List returns the trash, newest first.
-func (s *Store) List() ([]Item, error) {
-	root := s.fs.Root()
-	dir, err := root.Open(s.rel())
+// names returns the raw contents of the trash directory, unsorted.
+func (s *Store) names() ([]string, error) {
+	dir, err := s.fs.Root().Open(s.rel())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil // nothing has been deleted yet
 	}
 	if err != nil {
 		return nil, err
 	}
-	names, err := dir.Readdirnames(-1)
-	_ = dir.Close()
-	if err != nil {
+	defer dir.Close()
+	return dir.Readdirnames(-1)
+}
+
+// List returns the trash, newest first.
+func (s *Store) List() ([]Item, error) {
+	names, err := s.names()
+	if err != nil || names == nil {
 		return nil, err
 	}
 
@@ -217,7 +224,7 @@ func (s *Store) List() ([]Item, error) {
 		item, err := s.readMeta(id)
 		if err != nil {
 			// A corrupt or half-written entry must not hide the rest of the
-			// trash. Skip it; Purge will eventually clear it.
+			// trash. Skip it; Purge clears it once it is past retention.
 			continue
 		}
 		items = append(items, item)
@@ -324,6 +331,44 @@ func validID(id string) bool {
 	return true
 }
 
+// expiredOrphans returns the ids of entries that List cannot show, because
+// their metadata is missing or corrupt, and that were deleted before cutoff.
+//
+// It holds mu so that a Put which has moved its payload but not yet written
+// meta.json is not mistaken for one. An orphan stays an orphan once mu is
+// released: only Put writes metadata, and only for an id it has just created.
+func (s *Store) expiredOrphans(cutoff time.Time) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	names, err := s.names()
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, id := range names {
+		if !validID(id) {
+			continue // not something this package created
+		}
+		if _, err := s.readMeta(id); err == nil {
+			continue
+		}
+		fi, err := s.fs.Root().Lstat(s.rel(id))
+		if err != nil || !fi.IsDir() {
+			continue
+		}
+		prefix, _, _ := strings.Cut(id, "-")
+		deletedAt, err := time.Parse(idTime, prefix)
+		if err != nil {
+			deletedAt = fi.ModTime()
+		}
+		if deletedAt.Before(cutoff) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
 // Purge enforces the retention period and the size cap. Oldest first.
 func (s *Store) Purge() (removed int, err error) {
 	items, err := s.List()
@@ -357,6 +402,15 @@ func (s *Store) Purge() (removed int, err error) {
 			doomed = append(doomed, it.ID)
 			total -= it.Size
 		}
+	}
+	if s.cfg.TrashRetention > 0 {
+		// Last, because Delete stops at the first failure and an orphan may be
+		// the remains of a delete that already failed once.
+		orphans, err := s.expiredOrphans(cutoff)
+		if err != nil {
+			return 0, err
+		}
+		doomed = append(doomed, orphans...)
 	}
 	if len(doomed) == 0 {
 		return 0, nil

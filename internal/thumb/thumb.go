@@ -137,7 +137,14 @@ func (c *Cache) GetContext(ctx context.Context, virtual string, width int) ([]by
 	if err != nil {
 		return nil, err
 	}
-	if fi.IsDir() {
+	// Only regular files, checked before a slot is taken: opening a named pipe
+	// blocks until a writer appears, and two of those would hold both decode
+	// slots for good. Stat follows symlinks, so linked images keep working.
+	target, err := root.Stat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !target.Mode().IsRegular() {
 		return nil, ErrUnsupported
 	}
 

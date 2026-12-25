@@ -26,6 +26,8 @@ func fsError(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusNotFound, "no such file or directory")
 	case errors.Is(err, vfs.ErrInvalidPath):
 		writeErr(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, vfs.ErrNotRegular):
+		writeErr(w, http.StatusUnsupportedMediaType, err.Error())
 	case errors.Is(err, fs.ErrPermission):
 		writeErr(w, http.StatusForbidden, "permission denied")
 	case errors.Is(err, fs.ErrExist):

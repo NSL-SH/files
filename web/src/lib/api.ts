@@ -6,6 +6,8 @@
 // status is carried on the thrown error for the few callers that branch on it
 // (409 raises the conflict dialog).
 
+import type { Entry } from './types'
+
 export class ApiError extends Error {
   status: number
   /** Extra fields the server put alongside `error`. The editor uses `line` from
@@ -48,11 +50,12 @@ export const api = {
   put: <T>(path: string, body?: unknown) => req<T>('PUT', path, body),
 }
 
-/** URL of a cached thumbnail. The server folds the source's mtime and size into
- *  the cache key, so this URL changes when the file does and the response can be
- *  cached immutably. */
-export function thumbUrl(path: string, width = 256): string {
-  return `/api/fs/thumb?w=${width}&path=${encodeURIComponent(path)}`
+/** URL of a cached thumbnail. The server marks the response immutable, so the
+ *  URL has to change when the file does: `v` carries the entry's mtime and size.
+ *  The server ignores it; only the browser cache looks at it. */
+export function thumbUrl(entry: Pick<Entry, 'path' | 'modTime' | 'size'>, width = 256): string {
+  const version = encodeURIComponent(`${entry.modTime}-${entry.size}`)
+  return `/api/fs/thumb?w=${width}&path=${encodeURIComponent(entry.path)}&v=${version}`
 }
 
 /** URL of a file's bytes. `inline` is only honoured for media the server allows

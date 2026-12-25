@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"sort"
 	"sync"
 	"time"
 
@@ -137,7 +138,11 @@ func (r *Registry) dirChanged(virtual string) {
 	}
 }
 
-// States returns a snapshot, pruning jobs that finished a while ago.
+// States returns a snapshot, oldest job first, pruning jobs that finished a
+// while ago.
+//
+// The order is part of the contract: the tray renders the slice as received, and
+// map order would shuffle its rows, Cancel buttons included, on every update.
 func (r *Registry) States() []State {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -150,6 +155,12 @@ func (r *Registry) States() []State {
 		}
 		out = append(out, *st)
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].StartedAt.Equal(out[j].StartedAt) {
+			return out[i].StartedAt.Before(out[j].StartedAt)
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out
 }
 

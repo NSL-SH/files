@@ -53,7 +53,7 @@
                    thumbnail in it. -->
               <img
                 class="thumb"
-                src={thumbUrl(entry.path, 256)}
+                src={thumbUrl(entry, 256)}
                 alt=""
                 loading="lazy"
                 decoding="async"
