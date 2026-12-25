@@ -225,6 +225,7 @@ func (s *Store) List() ([]Item, error) {
 		if err != nil {
 			// A corrupt or half-written entry must not hide the rest of the
 			// trash. Skip it; Purge clears it once it is past retention.
+			log.Printf("trash: skipping unreadable entry %q: %v", id, err)
 			continue
 		}
 		items = append(items, item)
