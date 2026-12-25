@@ -3,6 +3,11 @@
   import * as act from '../actions'
   import { size } from '../format'
 
+  interface Props {
+    onstatus: (msg: string) => void
+  }
+  let { onstatus }: Props = $props()
+
   let open = $state(false)
   const active = $derived(live.active)
   const jobs = $derived(live.visible)
@@ -15,6 +20,14 @@
     if (j.total > 0) return Math.floor((j.done / j.total) * 100)
     if (j.totalItems > 0) return Math.floor((j.items / j.totalItems) * 100)
     return 0
+  }
+
+  async function cancel(id: string) {
+    try {
+      await act.cancelJob(id)
+    } catch (e) {
+      onstatus(e instanceof Error ? e.message : String(e))
+    }
   }
 </script>
 
@@ -38,7 +51,7 @@
               <div class="row">
                 <span class="one-line">{verb[job.kind] ?? job.kind}: {job.message}</span>
                 {#if job.phase === 'running'}
-                  <button class="cancel" onclick={() => act.cancelJob(job.id)}>Cancel</button>
+                  <button class="cancel" onclick={() => cancel(job.id)}>Cancel</button>
                 {/if}
               </div>
               <div class="meta">

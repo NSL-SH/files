@@ -250,13 +250,21 @@ func (c *Cache) store(cacheRel string, b []byte) {
 		return
 	}
 	if _, err := f.Write(b); err != nil {
+		log.Printf("thumb: write cache: %v", err)
 		_ = f.Close()
 		_ = root.Remove(tmp)
 		return
 	}
 	c.owner.ApplyFile(f)
-	_ = f.Close()
+	// Some write failures surface only at close; renaming anyway could put a
+	// truncated thumbnail in the cache.
+	if err := f.Close(); err != nil {
+		log.Printf("thumb: write cache: %v", err)
+		_ = root.Remove(tmp)
+		return
+	}
 	if err := root.Rename(tmp, cacheRel); err != nil {
+		log.Printf("thumb: write cache: %v", err)
 		_ = root.Remove(tmp)
 		return
 	}

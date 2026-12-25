@@ -77,6 +77,17 @@
   // pinch. Built on pointer events, so it also works with a pen; a mouse is left
   // alone — it has the arrow keys and the browser's own controls.
   const MAX_ZOOM = 5
+  /** A pinch released at or below this scale snaps back to unzoomed. */
+  const ZOOM_SNAP = 1.02
+  const DOUBLE_TAP_ZOOM = 2.5
+  /** A swipe travels further than this, and this many times more across than down. */
+  const SWIPE_MIN_PX = 60
+  const SWIPE_RATIO = 1.5
+  /** A tap is shorter than this and moves less than the slop. */
+  const TAP_MAX_MS = 250
+  const TAP_SLOP_PX = 10
+  /** Two taps closer together than this are a double tap. */
+  const DOUBLE_TAP_MS = 300
   let scale = $state(1)
   let tx = $state(0)
   let ty = $state(0)
@@ -123,19 +134,19 @@
   function up(e: PointerEvent) {
     if (!pointers.delete(e.pointerId)) return
     if (pointers.size < 2) pinch = null
-    if (scale <= 1.02 && scale !== 1) resetZoom()
+    if (scale <= ZOOM_SNAP && scale !== 1) resetZoom()
     if (!drag || pointers.size > 0) return
     const dx = e.clientX - drag.x
     const dy = e.clientY - drag.y
-    const quick = Date.now() - drag.t < 250
+    const quick = Date.now() - drag.t < TAP_MAX_MS
     drag = null
-    if (scale === 1 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+    if (scale === 1 && Math.abs(dx) > SWIPE_MIN_PX && Math.abs(dx) > Math.abs(dy) * SWIPE_RATIO) {
       onnav?.(dx < 0 ? 1 : -1)
-    } else if (quick && Math.hypot(dx, dy) < 10 && kind === 'image') {
+    } else if (quick && Math.hypot(dx, dy) < TAP_SLOP_PX && kind === 'image') {
       const now = Date.now()
-      if (now - lastTap < 300) {
+      if (now - lastTap < DOUBLE_TAP_MS) {
         if (scale > 1) resetZoom()
-        else scale = 2.5
+        else scale = DOUBLE_TAP_ZOOM
         lastTap = 0
       } else lastTap = now
     }

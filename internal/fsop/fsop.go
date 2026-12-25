@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path"
 	"strconv"
@@ -123,7 +124,9 @@ func copyTree(root *os.Root, srcRel, destRel string, o ownership.Owner, prog Pro
 		if err := root.Mkdir(destRel, o.DirMode); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
 		}
-		if d, err := root.Open(destRel); err == nil {
+		if d, err := root.Open(destRel); err != nil {
+			log.Printf("WARNING: cannot set ownership on %s: %v", destRel, err)
+		} else {
 			o.ApplyDir(d)
 			_ = d.Close()
 		}

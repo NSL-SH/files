@@ -63,6 +63,9 @@ export async function download(paths: string[]): Promise<number> {
   return sent
 }
 
-export function copyPath(path: string) {
-  return navigator.clipboard?.writeText(path)
+export async function copyPath(path: string) {
+  // Browsers expose the clipboard only in secure contexts, so it is missing when
+  // the app is opened over plain HTTP on anything but localhost.
+  if (!navigator.clipboard) throw new Error('Copying a path needs a secure (HTTPS) connection.')
+  await navigator.clipboard.writeText(path)
 }

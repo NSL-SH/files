@@ -232,7 +232,9 @@ func (m *Manager) commit(info tus.FileInfo) error {
 	// chowned afterwards would be owned by whoever tusd created it as — root —
 	// for the window in between, and a failure after the rename would leave it
 	// that way permanently.
-	if f, err := root.OpenFile(stagedRel, os.O_WRONLY, 0); err == nil {
+	if f, err := root.OpenFile(stagedRel, os.O_WRONLY, 0); err != nil {
+		log.Printf("WARNING: cannot set ownership on %s: %v", stagedRel, err)
+	} else {
 		m.owner.ApplyFile(f)
 		_ = f.Close()
 	}

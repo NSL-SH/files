@@ -18,7 +18,7 @@
   import { search } from './lib/search.svelte'
   import DropZone from './lib/components/DropZone.svelte'
   import { uploads } from './lib/uploads.svelte'
-  import { browse } from './lib/browse.svelte'
+  import { browse, TRASH_PATH } from './lib/browse.svelte'
   import { clipboard } from './lib/clipboard.svelte'
   import { live } from './lib/live.svelte'
   import * as act from './lib/actions'
@@ -186,7 +186,7 @@
     }
   }
 
-  const inTrash = $derived(browse.path === '__trash__')
+  const inTrash = $derived(browse.path === TRASH_PATH)
 </script>
 
 <svelte:window onkeydown={onKey} onpopstate={onPop} />
@@ -264,7 +264,7 @@
             </button>
           {/if}
         {/if}
-        <JobTray />
+        <JobTray onstatus={setStatus} />
         {#if clipboard.has}
           <button
             class="ghost"

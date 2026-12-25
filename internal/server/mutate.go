@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -91,7 +92,9 @@ func (s *Server) handleMkdir(w http.ResponseWriter, r *http.Request) {
 	}
 	// mkdir's mode is masked by the process umask, so the requested mode is
 	// applied explicitly afterwards on the directory's own descriptor.
-	if d, err := s.fs.Root().Open(rel); err == nil {
+	if d, err := s.fs.Root().Open(rel); err != nil {
+		log.Printf("WARNING: cannot set ownership on %s: %v", rel, err)
+	} else {
 		s.owner.ApplyDir(d)
 		_ = d.Close()
 	}
