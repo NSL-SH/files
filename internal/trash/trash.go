@@ -137,12 +137,24 @@ func (s *Store) Put(virtual string) (Item, error) {
 		// The payload moved but the metadata did not. Put it back rather than
 		// leave an item that can never be restored because nothing records
 		// where it came from.
-		_ = fsop.Move(root, path.Join(payloadDir, item.Name), srcRel, s.owner)
-		_ = root.RemoveAll(s.rel(item.ID))
-		return Item{}, fmt.Errorf("record trash entry: %w", err)
+		return Item{}, errors.Join(fmt.Errorf("record trash entry: %w", err), s.rollback(item, srcRel))
 	}
 	s.changed()
 	return item, nil
+}
+
+// rollback moves a payload back to srcRel and drops its trash entry.
+//
+// If the move fails the entry is kept: it may hold the only copy of the data.
+func (s *Store) rollback(item Item, srcRel string) error {
+	root := s.fs.Root()
+	payload := s.rel(item.ID, "payload", item.Name)
+	if err := fsop.Move(root, payload, srcRel, s.owner); err != nil {
+		return fmt.Errorf("put %s back (data kept in %s): %w", item.OriginalPath, "/"+payload, err)
+	}
+	// The data is back in place; a leftover empty entry is harmless.
+	_ = root.RemoveAll(s.rel(item.ID))
+	return nil
 }
 
 func (s *Store) writeMeta(item Item) error {
