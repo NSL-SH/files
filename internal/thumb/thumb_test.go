@@ -3,6 +3,7 @@ package thumb
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
@@ -55,9 +56,9 @@ func TestThumbnailIsGeneratedAndScaled(t *testing.T) {
 	c, root := newCache(t, 10<<20)
 	writePNG(t, filepath.Join(root, "big.png"), 800, 600)
 
-	b, err := c.Get("/big.png", 256)
+	b, err := c.GetContext(context.Background(), "/big.png", 256)
 	if err != nil {
-		t.Fatalf("Get: %v", err)
+		t.Fatalf("GetContext: %v", err)
 	}
 	img, err := jpeg.Decode(bytes.NewReader(b))
 	if err != nil {
@@ -77,7 +78,7 @@ func TestThumbnailIsGeneratedAndScaled(t *testing.T) {
 func TestSmallImagesAreNotUpscaled(t *testing.T) {
 	c, root := newCache(t, 10<<20)
 	writePNG(t, filepath.Join(root, "tiny.png"), 48, 32)
-	b, err := c.Get("/tiny.png", 512)
+	b, err := c.GetContext(context.Background(), "/tiny.png", 512)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,9 +124,9 @@ func TestDecompressionBombIsRefusedWithoutDecoding(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := c.Get("/bomb.png", 256)
+	_, err := c.GetContext(context.Background(), "/bomb.png", 256)
 	if !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("Get on a 1.6-gigapixel image = %v; want ErrUnsupported", err)
+		t.Fatalf("GetContext on a 1.6-gigapixel image = %v; want ErrUnsupported", err)
 	}
 }
 
@@ -141,16 +142,16 @@ func TestUndecodableFilesAreRefused(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, name), body, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.Get("/"+name, 256); !errors.Is(err, ErrUnsupported) {
-			t.Errorf("Get(%s) = %v; want ErrUnsupported", name, err)
+		if _, err := c.GetContext(context.Background(), "/"+name, 256); !errors.Is(err, ErrUnsupported) {
+			t.Errorf("GetContext(%s) = %v; want ErrUnsupported", name, err)
 		}
 	}
 	// A directory is not an image either.
 	if err := os.Mkdir(filepath.Join(root, "adir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Get("/adir", 256); !errors.Is(err, ErrUnsupported) {
-		t.Errorf("Get on a directory = %v; want ErrUnsupported", err)
+	if _, err := c.GetContext(context.Background(), "/adir", 256); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("GetContext on a directory = %v; want ErrUnsupported", err)
 	}
 }
 
@@ -162,7 +163,7 @@ func TestCacheHitsAndKeyChangesWithTheSource(t *testing.T) {
 	p := filepath.Join(root, "img.png")
 	writePNG(t, p, 400, 400)
 
-	first, err := c.Get("/img.png", 128)
+	first, err := c.GetContext(context.Background(), "/img.png", 128)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +173,7 @@ func TestCacheHitsAndKeyChangesWithTheSource(t *testing.T) {
 		t.Fatalf("cache holds %d files after one request; want 1", len(entries))
 	}
 
-	if _, err := c.Get("/img.png", 128); err != nil {
+	if _, err := c.GetContext(context.Background(), "/img.png", 128); err != nil {
 		t.Fatal(err)
 	}
 	if entries, _ = os.ReadDir(cacheDir); len(entries) != 1 {
@@ -181,7 +182,7 @@ func TestCacheHitsAndKeyChangesWithTheSource(t *testing.T) {
 
 	// Change the source: different dimensions, so different bytes and mtime.
 	writePNG(t, p, 200, 100)
-	second, err := c.Get("/img.png", 128)
+	second, err := c.GetContext(context.Background(), "/img.png", 128)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +202,7 @@ func TestCacheEvictsWhenOverCap(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		name := "img" + string(rune('a'+i)) + ".png"
 		writePNG(t, filepath.Join(root, name), 600, 600)
-		if _, err := c.Get("/"+name, 256); err != nil {
+		if _, err := c.GetContext(context.Background(), "/"+name, 256); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -232,10 +233,10 @@ func TestWidthsSnapToTheSupportedSet(t *testing.T) {
 // The state directory is not browsable, so it must not be thumbnailable either.
 func TestThumbRefusesTheStateDir(t *testing.T) {
 	c, _ := newCache(t, 10<<20)
-	if _, err := c.Get("/AppData/files/trash/x.png", 256); err == nil {
-		t.Error("Get succeeded on a path inside the state directory")
+	if _, err := c.GetContext(context.Background(), "/AppData/files/trash/x.png", 256); err == nil {
+		t.Error("GetContext succeeded on a path inside the state directory")
 	}
-	if _, err := c.Get("/../etc/passwd", 256); err == nil {
-		t.Error("Get succeeded on a traversing path")
+	if _, err := c.GetContext(context.Background(), "/../etc/passwd", 256); err == nil {
+		t.Error("GetContext succeeded on a traversing path")
 	}
 }

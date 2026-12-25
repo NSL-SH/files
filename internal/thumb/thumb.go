@@ -121,12 +121,8 @@ func key(rel string, modTime time.Time, size int64, width int) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// Get returns a JPEG thumbnail, generating it if it is not cached.
-func (c *Cache) Get(virtual string, width int) ([]byte, error) {
-	return c.GetContext(context.Background(), virtual, width)
-}
-
-// GetContext is Get, but gives up waiting for a decode slot once ctx is done.
+// GetContext returns a JPEG thumbnail, generating it if it is not cached. It
+// gives up waiting for a decode slot once ctx is done.
 //
 // A grid of thousands of uncached photos queues that many requests behind the
 // two-slot semaphore; when the browser navigates away and cancels them, they
@@ -309,7 +305,7 @@ func (c *Cache) evict() {
 		return
 	}
 
-	// Oldest access first — mtime is kept current by the touch in Get.
+	// Oldest access first — mtime is kept current by the touch in GetContext.
 	sort.Slice(items, func(i, j int) bool { return items[i].used.Before(items[j].used) })
 
 	// Always keep the most recently used entry, even if it alone exceeds the
