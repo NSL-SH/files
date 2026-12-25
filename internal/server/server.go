@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -20,6 +21,10 @@ import (
 	"github.com/yundera/files/internal/upload"
 	"github.com/yundera/files/internal/vfs"
 )
+
+// tusUploadPath is the only path shape, once /api/tus is stripped, that may
+// reach tusd: the 128-bit lowercase hex id its filestore generates.
+var tusUploadPath = regexp.MustCompile(`^/[0-9a-f]{32}$`)
 
 // Server holds every dependency. All unexported; construction happens in New so
 // that main stays a wiring-free entry point.
@@ -138,8 +143,19 @@ func New(cfg config.Config, uiFS fs.FS) http.Handler {
 			// request still carrying /api/tus/ yields an upload id of
 			// "api/tus/<id>" and every PATCH answers 404 ERR_UPLOAD_NOT_FOUND
 			// while the POST that created it looked fine.
+			//
+			// The id is checked here because tusd joins it onto the staging dir
+			// with plain os calls, outside vfs. chi matches "..%2Fx" as one
+			// segment, so the check is on the decoded path tusd will read, not
+			// on the chi parameter.
 			strip := func(fn http.HandlerFunc) http.Handler {
-				return http.StripPrefix("/api/tus", fn)
+				return http.StripPrefix("/api/tus", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if !tusUploadPath.MatchString(r.URL.Path) {
+						writeErr(w, http.StatusNotFound, "no such upload")
+						return
+					}
+					fn(w, r)
+				}))
 			}
 			r.Route("/tus", func(r chi.Router) {
 				// tusd's Middleware answers OPTIONS and validates protocol
