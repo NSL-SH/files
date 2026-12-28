@@ -76,8 +76,15 @@ type Cache struct {
 	sem chan struct{}
 
 	// evictMu serialises eviction so two concurrent writes cannot both decide to
-	// delete the same files.
+	// delete the same files. It also guards the two fields below.
 	evictMu sync.Mutex
+	// total is the running size of the cache directory, so a store does not have
+	// to measure it. It may drift high (a thumbnail generated twice at once is
+	// counted twice); each scan sets it right.
+	total int64
+	// scanned is false until the first scan has counted what an earlier process
+	// left in the directory.
+	scanned bool
 }
 
 func New(f *vfs.FS, cfg config.Config) *Cache {
@@ -271,16 +278,27 @@ func (c *Cache) store(cacheRel string, b []byte) {
 		_ = root.Remove(tmp)
 		return
 	}
-	c.evict()
+	c.evict(int64(len(b)))
 }
 
-// evict removes least-recently-used entries until the cache is under its cap.
-func (c *Cache) evict() {
+// evict accounts for a thumbnail of the given size that was just stored and,
+// once the cache is over its cap, removes least-recently-used entries.
+//
+// It reads the directory only when the running total passes the cap, and then
+// evicts down to 90% of it rather than just under: stopping at the cap would
+// put the very next store over it again, and a full cache would be rescanned on
+// every store.
+func (c *Cache) evict(added int64) {
 	if c.cfg.ThumbCacheBytes <= 0 {
 		return
 	}
 	c.evictMu.Lock()
 	defer c.evictMu.Unlock()
+
+	c.total += added
+	if c.scanned && c.total <= c.cfg.ThumbCacheBytes {
+		return
+	}
 
 	root := c.fs.Root()
 	d, err := root.Open(c.dirRel())
@@ -308,6 +326,7 @@ func (c *Cache) evict() {
 		items = append(items, entry{n, fi.Size(), fi.ModTime()})
 		total += fi.Size()
 	}
+	defer func() { c.total, c.scanned = total, true }()
 	if total <= c.cfg.ThumbCacheBytes {
 		return
 	}
@@ -321,8 +340,9 @@ func (c *Cache) evict() {
 	// evicts it again — a thrash loop that burns CPU forever and never caches
 	// anything. A cap that small is a misconfiguration; degrading to "cache one"
 	// is the honest response to it.
+	lowWater := c.cfg.ThumbCacheBytes - c.cfg.ThumbCacheBytes/10
 	for _, it := range items[:len(items)-1] {
-		if total <= c.cfg.ThumbCacheBytes {
+		if total <= lowWater {
 			break
 		}
 		if err := root.Remove(path.Join(c.dirRel(), it.name)); err == nil {

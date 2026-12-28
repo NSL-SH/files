@@ -236,18 +236,14 @@ func TestTusUploadRoundTripThroughTheRouter(t *testing.T) {
 		}
 	}
 
-	// The commit is asynchronous (it runs off the CompleteUploads channel).
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if b, err := os.ReadFile(filepath.Join(root, "Documents", "up.bin")); err == nil {
-			if string(b) != body {
-				t.Fatalf("uploaded file is %d bytes; want %d", len(b), len(body))
-			}
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+	// The commit runs before the final response, so the file is already there.
+	b, err := os.ReadFile(filepath.Join(root, "Documents", "up.bin"))
+	if err != nil {
+		t.Fatalf("the upload did not land at its destination: %v", err)
 	}
-	t.Fatal("the upload never landed at its destination")
+	if string(b) != body {
+		t.Fatalf("uploaded file is %d bytes; want %d", len(b), len(body))
+	}
 }
 
 // Behind AppShield the app speaks plain HTTP while the browser speaks https. The

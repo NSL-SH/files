@@ -291,7 +291,10 @@ filename; both are validated through the vfs **at create time and again at
 commit time**, because a resumed upload can complete long after its directory
 was renamed out from under it.
 
-Abandoned uploads are garbage-collected after 24 hours.
+The commit runs before the final `PATCH` is answered. If it fails, the client
+gets a `422` and the staged upload is dropped, so a retry sends the file again.
+
+Abandoned uploads are garbage-collected 24 hours after their last chunk.
 
 ---
 
@@ -345,9 +348,10 @@ Guards that matter on a folder of 4000 photos:
 - **A concurrency limit of 2**, not `GOMAXPROCS`. The scarce resource is memory,
   not CPU: peak use is roughly `maxPixels x 4 x concurrency`, so ~200 MB. The
   container's memory limit has to exceed that.
-- **LRU eviction** once the cache passes `THUMB_CACHE_MB`, with a floor of one
-  entry — a cap smaller than a single thumbnail would otherwise evict the one
-  just generated and thrash forever.
+- **LRU eviction** once the cache passes `THUMB_CACHE_MB`, down to 90% of it so
+  that one directory scan pays for many stores, with a floor of one entry — a
+  cap smaller than a single thumbnail would otherwise evict the one just
+  generated and thrash forever.
 
 The grid requests thumbnails with `loading="lazy"` rather than a hand-rolled
 `IntersectionObserver`: the browser's own heuristics are better than anything

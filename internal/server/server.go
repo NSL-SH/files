@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"path"
 	"regexp"
 	"time"
 
@@ -229,9 +230,9 @@ func (s *Server) trashItems() any {
 // It carries the path, not the new listing: the client re-reads only if it
 // happens to be looking at that directory, so a background job does not push a
 // full page of entries to every connected browser.
+//
+// The client compares the path exactly, so it is normalised here for every
+// caller: the parent of a top-level item arrives as "/.", and must leave as "/".
 func (s *Server) broadcastDir(virtual string) {
-	if virtual == "" {
-		virtual = "/"
-	}
-	s.hub.Broadcast(live.ChannelDir, map[string]string{"path": virtual})
+	s.hub.Broadcast(live.ChannelDir, map[string]string{"path": path.Join("/", virtual)})
 }

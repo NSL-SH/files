@@ -132,7 +132,12 @@ func (s *Store) Put(virtual string) (Item, error) {
 	if err := root.MkdirAll(payloadDir, s.owner.DirMode); err != nil {
 		return Item{}, fmt.Errorf("prepare trash entry: %w", err)
 	}
-	if err := fsop.Move(root, srcRel, path.Join(payloadDir, item.Name), s.owner); err != nil {
+	err = fsop.Move(root, srcRel, path.Join(payloadDir, item.Name), s.owner)
+	if errors.Is(err, fsop.ErrSourceNotRemoved) {
+		return Item{}, s.keepCopy(item, err)
+	}
+	if err != nil {
+		// The source is intact, so the entry holds nothing worth keeping.
 		_ = root.RemoveAll(s.rel(item.ID))
 		return Item{}, err
 	}
@@ -144,6 +149,19 @@ func (s *Store) Put(virtual string) (Item, error) {
 	}
 	s.changed()
 	return item, nil
+}
+
+// keepCopy records an entry whose payload is complete but whose source was only
+// partly removed. The payload may be the only complete copy, so it becomes a
+// normal, restorable item, and the returned error still reports the failure.
+func (s *Store) keepCopy(item Item, moveErr error) error {
+	err := fmt.Errorf("delete %s (a full copy is in the trash, in %s): %w",
+		item.OriginalPath, "/"+s.rel(item.ID, "payload", item.Name), moveErr)
+	if metaErr := s.writeMeta(item); metaErr != nil {
+		return errors.Join(err, fmt.Errorf("record trash entry: %w", metaErr))
+	}
+	s.changed()
+	return err
 }
 
 // rollback moves a payload back to srcRel and drops its trash entry.

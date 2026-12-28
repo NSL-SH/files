@@ -35,6 +35,11 @@ const (
 // ErrSkipped reports that an item was deliberately not written.
 var ErrSkipped = errors.New("skipped")
 
+// ErrSourceNotRemoved reports a Move whose copy is complete but whose source
+// could not be fully removed. Part of the source may already be gone, so the
+// destination may be the only complete copy and must not be cleaned up.
+var ErrSourceNotRemoved = errors.New("copied, but the original could not be fully removed")
+
 // Resolve applies the policy to a destination that may already exist, returning
 // the path actually to write. It works on root-relative paths.
 func Resolve(root *os.Root, destRel string, policy Policy) (string, error) {
@@ -86,15 +91,25 @@ func uniqueName(root *os.Root, destRel string) (string, error) {
 // /DATA on its own volume would otherwise make every delete-to-trash fail with
 // EXDEV. One helper, used by trash, move and the upload commit, so the fallback
 // exists in exactly one place.
+//
+// On error the source is intact, unless the error is ErrSourceNotRemoved.
 func Move(root *os.Root, srcRel, destRel string, o ownership.Owner) error {
 	err := root.Rename(srcRel, destRel)
 	if err == nil || !vfs.IsCrossDevice(err) {
 		return err
 	}
+	return moveByCopy(root, srcRel, destRel, o)
+}
+
+// moveByCopy is Move's fallback across a filesystem boundary.
+func moveByCopy(root *os.Root, srcRel, destRel string, o ownership.Owner) error {
 	if err := CopyTree(root, srcRel, destRel, o, nil); err != nil {
 		return err
 	}
-	return root.RemoveAll(srcRel)
+	if err := root.RemoveAll(srcRel); err != nil {
+		return fmt.Errorf("%w: %w", ErrSourceNotRemoved, err)
+	}
+	return nil
 }
 
 // Progress is called after each item with the bytes copied so far. It may be
@@ -155,6 +170,12 @@ func copyTree(root *os.Root, srcRel, destRel string, o ownership.Owner, prog Pro
 			return err
 		}
 		return root.Symlink(target, destRel)
+
+	case !fi.Mode().IsRegular():
+		// Opening a named pipe blocks until a writer appears, out of reach of
+		// cancellation. An error rather than a skip: Move deletes the source
+		// after a copy that reports success.
+		return fmt.Errorf("cannot copy %q: it is a pipe, socket or device, not a regular file", srcRel)
 
 	default:
 		return copyFile(root, srcRel, destRel, o, prog, done)

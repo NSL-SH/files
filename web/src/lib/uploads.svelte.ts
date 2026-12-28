@@ -69,10 +69,9 @@ class UploadQueue {
           // directly so the file appears without waiting for the round trip.
           if (dest === browse.path) browse.load()
         },
-        onError: (err) => {
-          this.#patch(id, { status: 'error', error: String(err) })
-          this.#handles.delete(id)
-        },
+        // The handle stays: Retry resumes it, and Cancel uses it to drop the
+        // partial upload on the server.
+        onError: (err) => this.#patch(id, { status: 'error', error: String(err) }),
       })
       this.#handles.set(id, upload)
       upload.start()
@@ -98,13 +97,14 @@ class UploadQueue {
   /** Cancel and ask the server to drop the partial upload, so the staging area
    *  does not keep the bytes for a day waiting on the collector. */
   cancel(id: string) {
-    const h = this.#handles.get(id)
-    if (h) void h.abort(true)
-    this.#handles.delete(id)
+    // Best effort: a failed upload may already be gone from the server, and the
+    // collector removes whatever this request could not.
+    this.#handles.get(id)?.abort(true).catch(() => {})
     this.remove(id)
   }
 
   remove(id: string) {
+    this.#handles.delete(id)
     this.items = this.items.filter((i) => i.id !== id)
   }
 

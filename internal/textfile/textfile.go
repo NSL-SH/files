@@ -8,6 +8,8 @@
 package textfile
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +18,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -111,6 +114,11 @@ func isBinary(b []byte) bool {
 	return !utf8.Valid(b)
 }
 
+// writeMu serialises saves from the staleness check to the rename, so the second
+// of two concurrent saves sees the first one's mtime. One lock for every file is
+// enough: a save is a person pressing a button, on a file under EDIT_MAX_BYTES.
+var writeMu sync.Mutex
+
 // Write saves content atomically.
 //
 // baseMtime is the modification time the client saw when it loaded the file. If
@@ -132,6 +140,9 @@ func Write(f *vfs.FS, owner ownership.Owner, virtual, content string, baseMtime 
 		return time.Time{}, err
 	}
 
+	writeMu.Lock()
+	defer writeMu.Unlock()
+
 	var saved ownership.Preserved
 	if fi, err := root.Lstat(rel); err == nil {
 		if !baseMtime.IsZero() && !fi.ModTime().UTC().Truncate(time.Second).Equal(baseMtime.UTC().Truncate(time.Second)) {
@@ -143,9 +154,12 @@ func Write(f *vfs.FS, owner ownership.Owner, virtual, content string, baseMtime 
 	}
 
 	// The temp file goes in the SAME directory as the target, so the rename that
-	// follows stays within one filesystem and is therefore atomic.
-	tmpRel := path.Join(path.Dir(rel), "."+path.Base(rel)+".tmp")
-	tmp, err := root.OpenFile(tmpRel, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, owner.FileMode)
+	// follows stays within one filesystem and is therefore atomic. Its name is
+	// random and O_EXCL, so it can never be a file the user already has.
+	var suffix [8]byte
+	_, _ = rand.Read(suffix[:])
+	tmpRel := path.Join(path.Dir(rel), ".save-"+hex.EncodeToString(suffix[:])+".tmp")
+	tmp, err := root.OpenFile(tmpRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, owner.FileMode)
 	if err != nil {
 		return time.Time{}, err
 	}

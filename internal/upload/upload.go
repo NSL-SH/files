@@ -21,11 +21,13 @@ package upload
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tus/tusd/v2/pkg/filestore"
@@ -54,6 +56,11 @@ type Manager struct {
 	owner ownership.Owner
 	tus   *tus.UnroutedHandler
 
+	// commitMu serialises commits. They run on parallel requests, and two uploads
+	// of one name must not both pick the same free name: the second rename would
+	// replace the first file.
+	commitMu sync.Mutex
+
 	// OnDirChanged names a directory whose contents changed, so open listings
 	// refresh when an upload lands.
 	OnDirChanged func(virtual string)
@@ -81,10 +88,9 @@ func New(f *vfs.FS, cfg config.Config) (*Manager, error) {
 		// WARN, not the default INFO: tusd logs a line per request, and an 8 MiB
 		// chunk size means a single 4 GB upload would write ~1500 lines. Errors
 		// and protocol problems still surface.
-		Logger:                xslog.New(xslog.NewTextHandler(os.Stderr, &xslog.HandlerOptions{Level: xslog.LevelWarn})),
-		StoreComposer:         composer,
-		MaxSize:               cfg.UploadMaxBytes,
-		NotifyCompleteUploads: true,
+		Logger:        xslog.New(xslog.NewTextHandler(os.Stderr, &xslog.HandlerOptions{Level: xslog.LevelWarn})),
+		StoreComposer: composer,
+		MaxSize:       cfg.UploadMaxBytes,
 		// No CORS headers. The app is same-origin behind a gate, and tusd's
 		// defaults would otherwise contradict the rest of the API, which sets
 		// none at all.
@@ -96,13 +102,15 @@ func New(f *vfs.FS, cfg config.Config) (*Manager, error) {
 		// blocks every PATCH that follows as mixed content: no upload ever completes.
 		RespectForwardedHeaders: true,
 		PreUploadCreateCallback: m.validateCreate,
+		// The commit runs before the final response, so the browser is only told
+		// the upload succeeded once the file is in its destination.
+		PreFinishResponseCallback: m.finish,
 	})
 	if err != nil {
 		return nil, err
 	}
 	m.tus = h
 
-	go m.collectCompleted()
 	go m.collectAbandoned()
 	return m, nil
 }
@@ -185,17 +193,36 @@ func (m *Manager) targetRel(dir, name string) (string, error) {
 	return rel, nil
 }
 
-// collectCompleted commits each finished upload into its destination.
-func (m *Manager) collectCompleted() {
-	for event := range m.tus.CompleteUploads {
-		if err := m.commit(event.Upload); err != nil {
-			log.Printf("upload %s: commit failed: %v", event.Upload.ID, err)
+// finish commits a completed upload and reports a failure to the client.
+//
+// Two details follow from how tus-js-client retries. It asks for the offset
+// first and treats a complete staged upload as success, so a failed one is
+// dropped: the next attempt then gets a 404 and sends the file again. And it
+// retries any 5xx (and 409) by itself, which would re-send the whole file in a
+// loop, so the failure is a 4xx it leaves for the user to retry.
+func (m *Manager) finish(hook tus.HookEvent) (tus.HTTPResponse, error) {
+	err := m.commit(hook.Upload)
+	if err == nil {
+		return tus.HTTPResponse{}, nil
+	}
+	log.Printf("upload %s: commit failed: %v", hook.Upload.ID, err)
+
+	root := m.fs.Root()
+	stagedRel := path.Join(m.fs.StateRel(), "uploads", hook.Upload.ID)
+	for _, rel := range []string{stagedRel + ".info", stagedRel} {
+		if rmErr := root.Remove(rel); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+			log.Printf("upload %s: drop staged file: %v", hook.Upload.ID, rmErr)
 		}
 	}
+	return tus.HTTPResponse{}, tus.NewError(
+		"ERR_COMMIT_FAILED", "the upload could not be saved: "+err.Error(), http.StatusUnprocessableEntity)
 }
 
 // commit moves a finished upload out of staging and into the user's tree.
 func (m *Manager) commit(info tus.FileInfo) error {
+	m.commitMu.Lock()
+	defer m.commitMu.Unlock()
+
 	dir, name := destOf(info)
 
 	// Re-validate. The destination was checked when the upload was created, but
@@ -239,7 +266,10 @@ func (m *Manager) commit(info tus.FileInfo) error {
 		_ = f.Close()
 	}
 
-	if err := fsop.Move(root, stagedRel, finalRel, m.owner); err != nil {
+	if err := fsop.Move(root, stagedRel, finalRel, m.owner); errors.Is(err, fsop.ErrSourceNotRemoved) {
+		// The file did land; only the staged copy is left, for the collector.
+		log.Printf("upload %s: %v", info.ID, err)
+	} else if err != nil {
 		return err
 	}
 	// The .info sidecar is no longer needed once the payload has landed.
@@ -257,37 +287,49 @@ func (m *Manager) commit(info tus.FileInfo) error {
 // upload leaves its bytes in the staging directory permanently — invisible to
 // the user, because the staging area is inside the hidden state dir.
 func (m *Manager) collectAbandoned() {
-	sweep := func() {
-		root := m.fs.Root()
-		relDir := path.Join(m.fs.StateRel(), "uploads")
-		d, err := root.Open(relDir)
-		if err != nil {
-			return
-		}
-		names, err := d.Readdirnames(-1)
-		_ = d.Close()
-		if err != nil {
-			return
-		}
-		removed := 0
-		for _, n := range names {
-			rel := path.Join(relDir, n)
-			fi, err := root.Lstat(rel)
-			if err != nil || time.Since(fi.ModTime()) < abandonedAfter {
-				continue
-			}
-			if err := root.RemoveAll(rel); err == nil {
-				removed++
-			}
-		}
-		if removed > 0 {
-			log.Printf("upload: removed %d abandoned partial upload(s)", removed)
-		}
-	}
-	sweep()
+	m.sweepAbandoned()
 	t := time.NewTicker(6 * time.Hour)
 	defer t.Stop()
 	for range t.C {
-		sweep()
+		m.sweepAbandoned()
+	}
+}
+
+// sweepAbandoned is one pass of collectAbandoned.
+func (m *Manager) sweepAbandoned() {
+	root := m.fs.Root()
+	relDir := path.Join(m.fs.StateRel(), "uploads")
+	d, err := root.Open(relDir)
+	if err != nil {
+		return
+	}
+	names, err := d.Readdirnames(-1)
+	_ = d.Close()
+	if err != nil {
+		return
+	}
+	removed := 0
+	for _, n := range names {
+		rel := path.Join(relDir, n)
+		// tusd writes the .info sidecar once, at creation, and only the data file
+		// is touched by each chunk. So the data file's age decides for both, and
+		// a sidecar is judged by its own only when its data is gone.
+		aged := rel
+		if id, ok := strings.CutSuffix(n, ".info"); ok {
+			data := path.Join(relDir, id)
+			if _, err := root.Lstat(data); !errors.Is(err, fs.ErrNotExist) {
+				aged = data
+			}
+		}
+		fi, err := root.Lstat(aged)
+		if err != nil || time.Since(fi.ModTime()) < abandonedAfter {
+			continue
+		}
+		if err := root.RemoveAll(rel); err == nil {
+			removed++
+		}
+	}
+	if removed > 0 {
+		log.Printf("upload: removed %d abandoned partial upload(s)", removed)
 	}
 }
