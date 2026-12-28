@@ -144,8 +144,8 @@ Errors are `{"error": "<human sentence>"}` — the shape `packages/maison` uses 
 every call site, via `writeErr`. **The HTTP status is the machine-readable half
 of the contract** and the string is for the user, which the web client puts
 straight on screen. So handlers must pick a status the UI can branch on: `409` a
-name collision (this is what raises the conflict dialog), `403` permission,
-`413` too large, `422` a YAML syntax error, `404` gone.
+name collision (shown as a status message), `403` permission, `413` too large,
+`422` a YAML syntax error, `404` gone.
 
 An earlier draft of this document specified a nested `{code, message}` object.
 That was dropped for consistency with maison — one error shape across the two
@@ -156,7 +156,7 @@ apps is worth more than a second discriminator that duplicates the status line.
 | Route | Notes |
 |---|---|
 | `GET /api/fs/list?path=&sort=&order=&hidden=` | One page of entries: name, kind (`file`/`dir`/`symlink`), size, mtime, mode, whether a thumbnail is available. Paginated by cursor — a Downloads folder with 200k files must not be one JSON blob. |
-| `GET /api/fs/stat?path=` | Single entry, for the details panel. |
+| `GET /api/fs/stat?path=` | Single-entry lookup. The bundled UI does not currently use it. |
 | `GET /api/fs/tree?path=` | Directories only, for the sidebar tree: the immediate subdirectories of `path`, one level. |
 | `GET /api/fs/search?path=&q=` | Bounded subtree name search. |
 
@@ -207,9 +207,9 @@ Progress is throttled to one broadcast per **300 ms**, maison's cadence
 everywhere, with a trailing call so the final state is never dropped.
 
 Jobs live in memory only. A restart loses the job list; it does not lose the work
-already done, and a half-finished copy leaves a `.part` file that the next run
-can be told to overwrite. Persisting a job queue would mean a database, which the
-app does not have and should not get.
+already done, and a half-finished copy leaves a partial file under its final name
+that the next run can be told to overwrite. Persisting a job queue would mean a
+database, which the app does not have and should not get.
 
 ### Trash
 
@@ -360,9 +360,11 @@ lifecycle has to track a virtualised list.
 
 A bounded walk from the current directory: case-insensitive substring on the
 basename, `SEARCH_MAX_DEPTH` deep, `SEARCH_TIMEOUT_MS` of wall clock, capped at
-200 results, skipping `STATE_DIR`. Whichever bound is hit first ends the walk and
-the response carries `truncated: true` so the UI can say "showing the first 200"
-instead of implying it found everything.
+200 results, skipping `STATE_DIR`. Hitting the timeout or the result cap ends the
+walk and the response carries `truncated: true` so the UI can say "showing the
+first 200" instead of implying it found everything. Directories beyond the depth
+limit are skipped without being reported: the walk continues and `truncated`
+stays false.
 
 No index, no state, no background crawler. That is the whole point of scoping it
 this way — the moment it needs an index it becomes a service with a lifecycle,
@@ -382,13 +384,14 @@ both rather than hiding them:
 - **Flat.** The `download` attribute cannot contain a path separator, so every
   file lands directly in the user's Downloads folder. Structure is lost.
 - **Files only.** A folder has no URL to download. With no archive format there
-  is nothing to hand the browser, so folders are not downloadable and the action
-  is disabled with a tooltip pointing at SMB.
+  is nothing to hand the browser, so folders are not downloadable. Choosing
+  Download on folders only shows a status message pointing at SMB; in a mixed
+  selection the folders are skipped.
 
 Sequencing matters: browsers rate-limit or silently drop rapid programmatic
-downloads, and Safari is the strictest. Issue them from `internal/../web` one at
-a time with a short delay, cap a batch at a sane number of files, and confirm
-above that cap — the browser's own "allow multiple downloads?" prompt appears
+downloads, and Safari is the strictest. The UI issues them one at a time, 300 ms
+apart, with no cap on the batch and no confirmation, and then says how many files
+to expect — the browser's own "allow multiple downloads?" prompt appears
 once per origin and a user who dismisses it sees nothing happen at all.
 
 The File System Access API (`showDirectoryPicker`) *would* restore both folder
@@ -416,8 +419,8 @@ The clipboard (cut/copy/paste) is client-side state: paste is what sends the
 reload simply clears the clipboard rather than leaving an orphaned pending
 operation.
 
-Assets are hashed by vite and embedded with `go:embed`, served with a long
-`Cache-Control` for hashed names and `no-cache` for `index.html`.
+Assets are hashed by vite and embedded with `go:embed`. They are served without
+a `Cache-Control` header.
 
 ---
 
@@ -436,6 +439,6 @@ there is no per-user state to attach it to. The hook for later is that the signe
 assertion, not the plain headers, is the thing to verify if this ever becomes
 multi-user; plain headers are forgeable by anything on the same network.
 
-Other defaults: `nosniff` on every response, `Content-Disposition: attachment` by
-default so an uploaded `.html` cannot execute on the app's origin, a
-`Content-Security-Policy` with no `unsafe-inline`, and no CORS headers at all.
+Other defaults: `nosniff` on `/api/fs/raw` and `/api/fs/thumb`,
+`Content-Disposition: attachment` by default so an uploaded `.html` cannot execute
+on the app's origin, and no CORS headers at all.
