@@ -139,24 +139,26 @@ func (c *Cache) GetContext(ctx context.Context, virtual string, width int) ([]by
 	if err != nil {
 		return nil, err
 	}
+	// The check and the cache key are about the image, not a link to it: a link's
+	// own mtime and size stay the same when the image changes.
+	real, err := c.fs.Resolve(rel)
+	if err != nil {
+		return nil, err
+	}
 	root := c.fs.Root()
-	fi, err := root.Lstat(rel)
+	fi, err := root.Lstat(real)
 	if err != nil {
 		return nil, err
 	}
 	// Only regular files, checked before a slot is taken: opening a named pipe
 	// blocks until a writer appears, and two of those would hold both decode
-	// slots for good. Stat follows symlinks, so linked images keep working.
-	target, err := root.Stat(rel)
-	if err != nil {
-		return nil, err
-	}
-	if !target.Mode().IsRegular() {
+	// slots for good.
+	if !fi.Mode().IsRegular() {
 		return nil, ErrUnsupported
 	}
 
 	width = SnapWidth(width)
-	cacheRel := path.Join(c.dirRel(), key(rel, fi.ModTime(), fi.Size(), width)+".jpg")
+	cacheRel := path.Join(c.dirRel(), key(real, fi.ModTime(), fi.Size(), width)+".jpg")
 
 	if b, err := root.ReadFile(cacheRel); err == nil {
 		// Touch on read so mtime doubles as the last-access time. That is what
