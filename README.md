@@ -193,7 +193,8 @@ What changes:
   app's folder. A copy keeps its own permission bits, as `cp` does.
 - **`/proc`, `/sys` and `/dev` are not shown.** They are not files on a disk.
 - **The top-level system folders (`/etc`, `/usr`, `/var`, ...) and the data folder
-  cannot be moved, renamed or deleted.** Everything inside them can.
+  cannot be moved, renamed or deleted.** Everything inside them can, except the
+  folders that hold `STATE_DIR` (here `/DATA/AppData` and `/DATA/AppData/filesroot`).
 - **Nothing is created at startup**, and the sidebar lists only folders that exist.
 
 A delete still goes to the trash. From another disk it is a copy first, which keeps
