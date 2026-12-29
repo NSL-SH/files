@@ -23,6 +23,7 @@ import (
 	"path"
 	"sort"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/yundera/files/internal/config"
@@ -293,6 +294,46 @@ func (r *Registry) refuseProtected(rels []string) error {
 	return nil
 }
 
+// refuseReplacing rejects a move of srcRel that would replace a protected target.
+// A rename replaces a link, such as /bin on many systems, and an empty folder. A
+// move from another disk merges into a folder instead, which is allowed.
+func (r *Registry) refuseReplacing(srcRel, target string) error {
+	root := r.fs.Root()
+	fi, err := root.Lstat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// The destination may be a link to the folder that holds the protected name.
+	parent, err := r.fs.Resolve(path.Dir(target))
+	if err != nil {
+		return err
+	}
+	err = r.refuseProtected([]string{path.Join(parent, path.Base(target))})
+	if err != nil && fi.IsDir() && onDifferentDisks(root, path.Dir(srcRel), parent) {
+		return nil
+	}
+	return err
+}
+
+// onDifferentDisks reports whether the folders a and b are known to be on
+// different filesystems, so that a rename from one to the other cannot work.
+func onDifferentDisks(root *os.Root, a, b string) bool {
+	ai, err := root.Stat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := root.Stat(b)
+	if err != nil {
+		return false
+	}
+	as, aok := ai.Sys().(*syscall.Stat_t)
+	bs, bok := bi.Sys().(*syscall.Stat_t)
+	return aok && bok && as.Dev != bs.Dev
+}
+
 // StartCopy copies a selection into dest.
 func (r *Registry) StartCopy(sources []string, dest string, policy fsop.Policy) (string, error) {
 	srcRels, err := r.resolveAll(sources)
@@ -400,12 +441,8 @@ func (r *Registry) StartMove(sources []string, dest string, policy fsop.Policy) 
 			if err != nil {
 				return err
 			}
-			// The rename would replace what is there, and /bin is often a link,
-			// which a plain file can replace.
-			if _, err := root.Lstat(target); err == nil {
-				if err := r.refuseProtected([]string{target}); err != nil {
-					return err
-				}
+			if err := r.refuseReplacing(srcRel, target); err != nil {
+				return err
 			}
 			r.mu.Lock()
 			st.Message = name
