@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
 	"os"
 	"path"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/yundera/files/internal/ownership"
 	"github.com/yundera/files/internal/vfs"
@@ -108,8 +108,13 @@ func Move(root *os.Root, srcRel, destRel string, o ownership.Owner) error {
 
 // moveByCopy is Move's fallback across a filesystem boundary.
 func moveByCopy(root *os.Root, srcRel, destRel string, o ownership.Owner) error {
+	parent, err := root.OpenRoot(path.Dir(destRel))
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
 	c := copier{root: root, o: o, preserve: true}
-	if err := c.tree(srcRel, destRel); err != nil {
+	if err := c.tree(srcRel, parent, path.Base(destRel)); err != nil {
 		return err
 	}
 	if err := root.RemoveAll(srcRel); err != nil {
@@ -134,8 +139,14 @@ type Progress func(done int64, currentPath string) error
 // the owner of the folder it lands in and keeps its own permission bits, so a
 // script stays executable and a private key stays private.
 func CopyTree(root *os.Root, srcRel, destRel string, o ownership.Owner, prog Progress) error {
-	c := copier{root: root, o: o.In(root, destRel), keepMode: o.Inherit, prog: prog}
-	return c.tree(srcRel, destRel)
+	parent, err := root.OpenRoot(path.Dir(destRel))
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	name := path.Base(destRel)
+	c := copier{root: root, o: o.In(parent, name), keepMode: o.Inherit, prog: prog}
+	return c.tree(srcRel, parent, name)
 }
 
 // MkdirAll creates rel and any missing parent, stamping only what it creates.
@@ -153,23 +164,88 @@ func MkdirAll(root *os.Root, rel string, o ownership.Owner) error {
 	if err := MkdirAll(root, path.Dir(rel), o); err != nil {
 		return err
 	}
-	at := o.In(root, rel)
-	if err := root.Mkdir(rel, at.DirMode.Perm()); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return nil
-		}
+	if err := Mkdir(root, rel, o); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
-	}
-	if d, err := root.Open(rel); err == nil {
-		at.ApplyDir(d)
-		_ = d.Close()
 	}
 	return nil
 }
 
+// Mkdir creates the folder rel and stamps it with the owner and mode for its
+// place. The error is fs.ErrExist when the name is taken.
+//
+// The parent is opened once, and everything after that goes through its handle:
+// whoever owns the parent can swap any name on the way for a link while this
+// runs, and the stamp must not land on the link's target.
+func Mkdir(root *os.Root, rel string, o ownership.Owner) error {
+	parent, err := root.OpenRoot(path.Dir(rel))
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	name := path.Base(rel)
+	at := o.In(parent, name)
+	d, err := makeDir(parent, name, at.DirMode)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return stampDir(d, at.ApplyDir)
+}
+
+// makeDir creates the folder name in parent and opens it. The umask masks the
+// mode, and the owner bits are forced on so that it can be opened and filled: the
+// final mode is for stampDir.
+func makeDir(parent *os.Root, name string, mode os.FileMode) (*os.Root, error) {
+	if err := parent.Mkdir(name, mode.Perm()|0o700); err != nil {
+		return nil, err
+	}
+	return openDir(parent, name)
+}
+
+// openDir opens the folder name in parent, and refuses a link to a folder.
+// os.Root follows links that stay inside it, so the opened folder is compared with
+// what the name itself refers to.
+func openDir(parent *os.Root, name string) (*os.Root, error) {
+	// Before the open too, because opening a named pipe blocks.
+	if fi, err := parent.Lstat(name); err != nil {
+		return nil, err
+	} else if !fi.IsDir() {
+		return nil, fmt.Errorf("%q is not a folder", name)
+	}
+	d, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := d.Stat(".")
+	if err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	named, err := parent.Lstat(name)
+	if err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	if !named.IsDir() || !os.SameFile(named, opened) {
+		_ = d.Close()
+		return nil, fmt.Errorf("%q was replaced while it was being opened", name)
+	}
+	return d, nil
+}
+
+// stampDir hands the descriptor of an open folder to stamp.
+func stampDir(d *os.Root, stamp func(*os.File)) error {
+	f, err := d.Open(".")
+	if err != nil {
+		return err
+	}
+	stamp(f)
+	return f.Close()
+}
+
 // copier is one CopyTree or one cross-filesystem Move.
 type copier struct {
-	root *os.Root
+	root *os.Root // the source paths are relative to it
 	o    ownership.Owner
 	// keepMode keeps each source's permission bits; preserve also keeps its
 	// owner, special bits and modification time.
@@ -188,7 +264,10 @@ func (c *copier) owner(src os.FileInfo) ownership.Owner {
 	return o
 }
 
-func (c *copier) tree(srcRel, destRel string) error {
+// tree copies srcRel to name in the open folder parent. The destination is
+// reached through folder handles rather than by path, so that no folder on the way
+// can be swapped for a link during the copy.
+func (c *copier) tree(srcRel string, parent *os.Root, name string) error {
 	root := c.root
 	fi, err := root.Lstat(srcRel)
 	if err != nil {
@@ -198,19 +277,21 @@ func (c *copier) tree(srcRel, destRel string) error {
 	switch {
 	case fi.IsDir():
 		o := c.owner(fi)
-		err := root.Mkdir(destRel, o.DirMode.Perm()|0o700)
-		if err != nil && !errors.Is(err, fs.ErrExist) {
+		d, err := makeDir(parent, name, o.DirMode)
+		// A folder that was already there is merged into, and keeps its owner and
+		// mode: copying onto /etc/nginx must not re-home it. A link to a folder is
+		// refused: the copy would land in the link's target.
+		created := err == nil
+		if errors.Is(err, fs.ErrExist) {
+			d, err = openDir(parent, name)
+		}
+		if err != nil {
 			return err
 		}
-		// A folder that was already there is merged into, and keeps its owner and
-		// mode: copying onto /etc/nginx must not re-home it.
-		created := err == nil
+		defer d.Close()
 		if created && !c.preserve {
-			if d, err := root.Open(destRel); err != nil {
-				log.Printf("WARNING: cannot set ownership on %s: %v", destRel, err)
-			} else {
-				o.ApplyDir(d)
-				_ = d.Close()
+			if err := stampDir(d, o.ApplyDir); err != nil {
+				return err
 			}
 		}
 		dir, err := root.Open(srcRel)
@@ -222,18 +303,17 @@ func (c *copier) tree(srcRel, destRel string) error {
 		if err != nil {
 			return err
 		}
-		for _, name := range names {
-			if err := c.tree(path.Join(srcRel, name), path.Join(destRel, name)); err != nil {
+		for _, child := range names {
+			if err := c.tree(path.Join(srcRel, child), d, child); err != nil {
 				return err
 			}
 		}
 		// Last, because filling the folder changes its modification time.
 		if created && c.preserve {
-			if d, err := root.Open(destRel); err == nil {
-				ownership.CaptureAll(fi).Restore(d)
-				_ = d.Close()
+			if err := stampDir(d, func(f *os.File) { ownership.CaptureAll(fi).Restore(f) }); err != nil {
+				return err
 			}
-			_ = root.Chtimes(destRel, fi.ModTime(), fi.ModTime())
+			_ = d.Chtimes(".", fi.ModTime(), fi.ModTime())
 		}
 		return nil
 
@@ -245,7 +325,7 @@ func (c *copier) tree(srcRel, destRel string) error {
 		if err != nil {
 			return err
 		}
-		if err := root.Symlink(target, destRel); err != nil {
+		if err := parent.Symlink(target, name); err != nil {
 			return err
 		}
 		uid, gid := c.o.UID, c.o.GID
@@ -254,7 +334,7 @@ func (c *copier) tree(srcRel, destRel string) error {
 			uid, gid = p.UID, p.GID
 		}
 		if uid >= 0 && gid >= 0 {
-			_ = root.Lchown(destRel, uid, gid)
+			_ = parent.Lchown(name, uid, gid)
 		}
 		return nil
 
@@ -265,28 +345,65 @@ func (c *copier) tree(srcRel, destRel string) error {
 		return fmt.Errorf("cannot copy %q: it is a pipe, socket or device, %w", srcRel, vfs.ErrNotRegular)
 
 	default:
-		return c.file(fi, srcRel, destRel)
+		return c.file(fi, srcRel, parent, name)
 	}
 }
 
-func (c *copier) file(fi os.FileInfo, srcRel, destRel string) error {
-	root, o := c.root, c.owner(fi)
-	src, err := root.Open(srcRel)
+// openDest opens name in parent for writing, empty. saved is the ownership of the
+// file that was already there, or zero for a new one.
+//
+// It never writes through a link: a link is replaced by a new file, because its
+// target may be any file on the server.
+func openDest(parent *os.Root, name string, perm os.FileMode) (dst *os.File, saved ownership.Preserved, err error) {
+	dfi, err := parent.Lstat(name)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return nil, saved, err
+	case dfi.Mode()&os.ModeSymlink != 0:
+		if err := parent.Remove(name); err != nil {
+			return nil, saved, err
+		}
+	case !dfi.Mode().IsRegular():
+		return nil, saved, fmt.Errorf("cannot overwrite %q: %w", name, vfs.ErrNotRegular)
+	default:
+		// Truncated only once it is known to be the file Lstat saw. O_NONBLOCK in
+		// case a named pipe took its place.
+		dst, err := parent.OpenFile(name, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return nil, saved, err
+		}
+		opened, err := dst.Stat()
+		if err == nil && !os.SameFile(dfi, opened) {
+			err = fmt.Errorf("%q was replaced while it was being opened", name)
+		}
+		if err == nil {
+			err = dst.Truncate(0)
+		}
+		if err != nil {
+			_ = dst.Close()
+			return nil, saved, err
+		}
+		return dst, ownership.Capture(dfi), nil
+	}
+	dst, err = parent.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	return dst, saved, err
+}
+
+func (c *copier) file(fi os.FileInfo, srcRel string, parent *os.Root, name string) error {
+	o := c.owner(fi)
+	src, err := c.root.Open(srcRel)
 	if err != nil {
 		return err
 	}
 	defer src.Close()
 
-	// Capture the destination's ownership BEFORE truncating it: an overwrite
-	// must not re-home an existing file to PUID.
-	var saved ownership.Preserved
-	if dfi, err := root.Lstat(destRel); err == nil {
-		saved = ownership.Capture(dfi)
-	}
-
-	// Owner-only until the final mode is applied below, so a private file is never
-	// readable by others while it is being copied.
-	dst, err := root.OpenFile(destRel, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, o.FileMode.Perm()&0o700)
+	// saved is the destination's ownership from before the overwrite, which must
+	// not re-home an existing file to PUID.
+	//
+	// A new file is owner-only until the final mode is applied below, so a private
+	// file is never readable by others while it is being copied.
+	dst, saved, err := openDest(parent, name, o.FileMode.Perm()&0o700)
 	if err != nil {
 		return err
 	}
@@ -331,7 +448,7 @@ func (c *copier) file(fi os.FileInfo, srcRel, destRel string) error {
 		return err
 	}
 	if c.preserve {
-		_ = root.Chtimes(destRel, fi.ModTime(), fi.ModTime())
+		_ = parent.Chtimes(name, fi.ModTime(), fi.ModTime())
 	}
 	return nil
 }

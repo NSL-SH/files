@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -81,8 +80,7 @@ func (s *Server) handleMkdir(w http.ResponseWriter, r *http.Request) {
 		fsError(w, err)
 		return
 	}
-	owner := s.owner.In(s.fs.Root(), rel)
-	if err := s.fs.Root().Mkdir(rel, owner.DirMode.Perm()); err != nil {
+	if err := fsop.Mkdir(s.fs.Root(), rel, s.owner); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			// 409 is what raises the conflict dialog in the UI.
 			writeErr(w, http.StatusConflict, "a folder with that name already exists")
@@ -90,14 +88,6 @@ func (s *Server) handleMkdir(w http.ResponseWriter, r *http.Request) {
 		}
 		fsError(w, err)
 		return
-	}
-	// mkdir's mode is masked by the process umask, so the requested mode is
-	// applied explicitly afterwards on the directory's own descriptor.
-	if d, err := s.fs.Root().Open(rel); err != nil {
-		log.Printf("WARNING: cannot set ownership on %s: %v", rel, err)
-	} else {
-		owner.ApplyDir(d)
-		_ = d.Close()
 	}
 	s.broadcastDir(body.Path)
 	writeJSON(w, http.StatusOK, map[string]string{"path": "/" + rel})
