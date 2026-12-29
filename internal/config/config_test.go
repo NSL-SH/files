@@ -22,12 +22,29 @@ func TestMalformedValuesFallBackInsteadOfFailing(t *testing.T) {
 		{"PUID", "nope", func(c Config) bool { return c.PUID == 1000 }, "1000"},
 		{"PUID", "-5", func(c Config) bool { return c.PUID == 1000 }, "1000"},
 		{"THUMB_CACHE_MB", "banana", func(c Config) bool { return c.ThumbCacheBytes == 512<<20 }, "512MB"},
+		{"HOST_ROOT", "maybe", func(c Config) bool { return !c.HostRoot }, "false"},
 	} {
 		t.Setenv(c.key, c.val)
 		if got := FromEnv(); !c.check(got) {
 			t.Errorf("%s=%q did not fall back to %s", c.key, c.val, c.want)
 		}
 		os.Unsetenv(c.key)
+	}
+}
+
+// HOST_ROOT switches on every whole-server protection, so it has to reach the
+// config: without it a container with the host's / mounted runs in ordinary mode.
+func TestHostRootIsReadFromTheEnvironment(t *testing.T) {
+	t.Setenv("HOST_ROOT", "")
+	t.Setenv("HOST_DATA_DIR", "")
+	if c := FromEnv(); c.HostRoot || c.HostDataDir != "/DATA" {
+		t.Errorf("defaults: HostRoot = %v, HostDataDir = %q; want false, /DATA", c.HostRoot, c.HostDataDir)
+	}
+
+	t.Setenv("HOST_ROOT", "true")
+	t.Setenv("HOST_DATA_DIR", "/srv/data")
+	if c := FromEnv(); !c.HostRoot || c.HostDataDir != "/srv/data" {
+		t.Errorf("HostRoot = %v, HostDataDir = %q; want true, /srv/data", c.HostRoot, c.HostDataDir)
 	}
 }
 

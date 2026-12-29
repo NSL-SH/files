@@ -40,6 +40,23 @@ func TestEnsureRootsCreatesMissing(t *testing.T) {
 	}
 }
 
+// In HostRoot mode the data root is a real server's "/": a start must not leave
+// a /Documents there.
+func TestEnsureRootsCreatesNothingOnAHostRoot(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.HostRoot = true
+
+	EnsureRoots(cfg)
+
+	entries, err := os.ReadDir(cfg.DataRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("startup created %v on the server's own root; want nothing", entries)
+	}
+}
+
 // The second boot must be a no-op, not a re-stamp: an operator who chmodded
 // Documents, or an existing directory owned by another uid, has to survive a
 // restart untouched.
