@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -235,7 +236,8 @@ func (s *Server) roots() []shortcut {
 		candidates = append(candidates, shortcut{name, path.Join(data, name)})
 	}
 	for _, c := range candidates {
-		if fi, err := s.fs.Lstat(c.Path); err == nil && fi.IsDir() {
+		// True for a plain folder too. A link to one opens as a folder, so it counts.
+		if s.fs.LinksToDir(strings.TrimPrefix(c.Path, "/")) {
 			out = append(out, c)
 		}
 	}

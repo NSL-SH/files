@@ -290,6 +290,13 @@ func (c *copier) tree(srcRel string, parent *os.Root, name string) error {
 			return err
 		}
 		defer d.Close()
+		if !created {
+			// With Inherit, what is new in this folder belongs to its owner, which
+			// may not be the owner of the folder above.
+			above := c.o
+			c.o = c.o.In(d, name)
+			defer func() { c.o = above }()
+		}
 		if created && !c.preserve {
 			if err := stampDir(d, o.ApplyDir); err != nil {
 				return err

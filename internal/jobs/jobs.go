@@ -400,6 +400,13 @@ func (r *Registry) StartMove(sources []string, dest string, policy fsop.Policy) 
 			if err != nil {
 				return err
 			}
+			// The rename would replace what is there, and /bin is often a link,
+			// which a plain file can replace.
+			if _, err := root.Lstat(target); err == nil {
+				if err := r.refuseProtected([]string{target}); err != nil {
+					return err
+				}
+			}
 			r.mu.Lock()
 			st.Message = name
 			r.mu.Unlock()
