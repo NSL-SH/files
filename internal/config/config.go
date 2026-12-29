@@ -36,6 +36,16 @@ type Config struct {
 	// DataRoot would need a cross-root rename, which os.Root does not offer.
 	StateDirPath string
 
+	// HostRoot says DataRoot is a whole server's "/", bind-mounted into the
+	// container, rather than a data folder. It changes four things: new files take
+	// the owner and mode of the folder they land in (see ownership.In), /proc, /sys
+	// and /dev are left out of the tree, the system's own top-level directories
+	// cannot be moved or deleted, and nothing is created at startup.
+	HostRoot bool
+	// HostDataDir is the server's data folder, as the HOST spells it. HostRoot
+	// mode only: it is where the sidebar's Documents, Downloads, ... point.
+	HostDataDir string
+
 	// PUID/PGID own every file and directory this app creates.
 	//
 	// Ints, not strings as in maison: maison's flow into compose interpolation,
@@ -77,6 +87,8 @@ func FromEnv() Config {
 		Addr:         envOr("HTTP_ADDR", ":8080"),
 		DataRoot:     dataRoot,
 		StateDirPath: os.Getenv("STATE_DIR"),
+		HostRoot:     envBool("HOST_ROOT", false),
+		HostDataDir:  envOr("HOST_DATA_DIR", "/DATA"),
 
 		PUID:     envInt("PUID", 1000),
 		PGID:     envInt("PGID", 1000),
@@ -135,6 +147,20 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// envBool parses a boolean, warning and falling back on anything unparseable.
+func envBool(key string, def bool) bool {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return def
+	}
+	b, err := strconv.ParseBool(raw)
+	if err != nil {
+		log.Printf("config: %s=%q is not a boolean, using %t", key, raw, def)
+		return def
+	}
+	return b
 }
 
 // envInt parses a base-10 int, warning and falling back on anything unparseable

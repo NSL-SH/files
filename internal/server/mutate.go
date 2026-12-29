@@ -81,7 +81,8 @@ func (s *Server) handleMkdir(w http.ResponseWriter, r *http.Request) {
 		fsError(w, err)
 		return
 	}
-	if err := s.fs.Root().Mkdir(rel, s.owner.DirMode); err != nil {
+	owner := s.owner.In(s.fs.Root(), rel)
+	if err := s.fs.Root().Mkdir(rel, owner.DirMode.Perm()); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			// 409 is what raises the conflict dialog in the UI.
 			writeErr(w, http.StatusConflict, "a folder with that name already exists")
@@ -95,7 +96,7 @@ func (s *Server) handleMkdir(w http.ResponseWriter, r *http.Request) {
 	if d, err := s.fs.Root().Open(rel); err != nil {
 		log.Printf("WARNING: cannot set ownership on %s: %v", rel, err)
 	} else {
-		s.owner.ApplyDir(d)
+		owner.ApplyDir(d)
 		_ = d.Close()
 	}
 	s.broadcastDir(body.Path)
@@ -123,7 +124,8 @@ func (s *Server) handleTouch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// O_EXCL so creating a file never truncates one that is already there.
-	f, err := s.fs.Root().OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, s.owner.FileMode)
+	owner := s.owner.In(s.fs.Root(), rel)
+	f, err := s.fs.Root().OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, owner.FileMode)
 	if err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			writeErr(w, http.StatusConflict, "a file with that name already exists")
@@ -132,7 +134,7 @@ func (s *Server) handleTouch(w http.ResponseWriter, r *http.Request) {
 		fsError(w, err)
 		return
 	}
-	s.owner.ApplyFile(f)
+	owner.ApplyFile(f)
 	_ = f.Close()
 	s.broadcastDir(body.Path)
 	writeJSON(w, http.StatusOK, map[string]string{"path": "/" + rel})
@@ -163,6 +165,10 @@ func (s *Server) handleRename(w http.ResponseWriter, r *http.Request) {
 	}
 	if oldRel == "." {
 		writeErr(w, http.StatusBadRequest, "the data root cannot be renamed")
+		return
+	}
+	if err := s.fs.Protected(oldRel); err != nil {
+		fsError(w, err)
 		return
 	}
 	newRel, err := s.fs.Clean(path.Join(path.Dir(oldRel), body.NewName))

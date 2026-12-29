@@ -243,7 +243,7 @@ func (m *Manager) commit(info tus.FileInfo) error {
 
 	// A folder drop carries sub-directories that may not exist yet.
 	if parent := path.Dir(destRel); parent != "." {
-		if err := root.MkdirAll(parent, m.owner.DirMode); err != nil {
+		if err := fsop.MkdirAll(root, parent, m.owner); err != nil {
 			return err
 		}
 	}
@@ -262,7 +262,7 @@ func (m *Manager) commit(info tus.FileInfo) error {
 	if f, err := root.OpenFile(stagedRel, os.O_WRONLY, 0); err != nil {
 		log.Printf("WARNING: cannot set ownership on %s: %v", stagedRel, err)
 	} else {
-		m.owner.ApplyFile(f)
+		m.owner.In(root, finalRel).ApplyFile(f)
 		_ = f.Close()
 	}
 

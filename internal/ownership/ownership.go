@@ -15,6 +15,7 @@ package ownership
 import (
 	"log"
 	"os"
+	"path"
 	"sync"
 
 	"github.com/yundera/files/internal/config"
@@ -25,10 +26,40 @@ type Owner struct {
 	UID, GID int
 	DirMode  os.FileMode
 	FileMode os.FileMode
+
+	// Inherit makes In take the owner and mode from the parent folder. Set in
+	// HostRoot mode, where no single uid is right: a file made in /etc belongs to
+	// root, one made in /DATA/Documents to the user, one made in an app's folder
+	// to that app.
+	Inherit bool
 }
 
 func FromConfig(cfg config.Config) Owner {
-	return Owner{UID: cfg.PUID, GID: cfg.PGID, DirMode: cfg.DirMode, FileMode: cfg.FileMode}
+	return Owner{UID: cfg.PUID, GID: cfg.PGID, DirMode: cfg.DirMode, FileMode: cfg.FileMode, Inherit: cfg.HostRoot}
+}
+
+// In returns the owner to stamp on something created at rel. Without Inherit
+// that is o itself.
+//
+// The parent's "other" write bit is never passed on: a file made in /tmp (1777)
+// must not be writable by everyone.
+func (o Owner) In(root *os.Root, rel string) Owner {
+	if !o.Inherit {
+		return o
+	}
+	fi, err := root.Stat(path.Dir(rel))
+	if err != nil {
+		return o
+	}
+	uid, gid, ok := idsOf(fi)
+	if !ok {
+		return o
+	}
+	perm := fi.Mode().Perm() &^ 0o002
+	o.UID, o.GID = uid, gid
+	o.DirMode = perm | 0o700 | fi.Mode()&os.ModeSetgid
+	o.FileMode = perm&0o666 | 0o600
+	return o
 }
 
 // warnOnce keeps a failing chown from writing one line per file during a copy of
@@ -91,6 +122,15 @@ func Capture(fi os.FileInfo) Preserved {
 		return Preserved{}
 	}
 	return Preserved{UID: uid, GID: gid, Mode: fi.Mode().Perm(), ok: true}
+}
+
+// CaptureAll is Capture plus the setuid, setgid and sticky bits. It is for a move
+// between filesystems, which has to reproduce the inode; an overwrite must not
+// carry setuid over to new content.
+func CaptureAll(fi os.FileInfo) Preserved {
+	p := Capture(fi)
+	p.Mode = fi.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)
+	return p
 }
 
 // Restore puts a captured ownership back onto the fd of the replacement file.

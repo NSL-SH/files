@@ -143,6 +143,8 @@ Use the Samba app and mount the share for anything bulk or structured.
 |---|---|---|
 | `DATA_ROOT` | The tree the app serves, as seen **inside** the container. Everything below it is browsable; nothing above it is reachable. | `/DATA` |
 | `STATE_DIR` | Where the app's own state lives — the trash, the thumbnail cache and the upload staging area. Hidden from the browse tree. | `${DATA_ROOT}/AppData/files` |
+| `HOST_ROOT` | `true` when `DATA_ROOT` is a whole server's `/`, bind-mounted in. See [Whole-server mode](#whole-server-mode). | `false` |
+| `HOST_DATA_DIR` | Whole-server mode only: the server's data folder, as the host spells it. The sidebar's Documents, Downloads, Media and AppData point into it. | `/DATA` |
 | `PUID` | Numeric uid that owns everything the app creates. | `1000` |
 | `PGID` | Numeric gid that owns everything the app creates. | `1000` |
 | `DIR_MODE` | Mode for created directories, octal. | `0775` |
@@ -162,6 +164,41 @@ because a umask can only clear bits and cannot make a group-writable file on a
 host whose default umask is `022`. Group-writable is the point: it is what lets a
 container running as a different uid in the same group still write what you
 uploaded.
+
+### Whole-server mode
+
+With `HOST_ROOT=true` the app manages a server's whole filesystem as root. It is
+what the store's **Files (root)** app runs. Mount the host's `/` and point the
+state folder at a directory only root can enter:
+
+```yaml
+environment:
+  DATA_ROOT: /host
+  HOST_ROOT: "true"
+  STATE_DIR: /host/DATA/AppData/filesroot/state
+  PUID: "0"          # these four apply to the app's own state only
+  PGID: "0"
+  DIR_MODE: "0700"
+  FILE_MODE: "0600"
+volumes:
+  - type: bind
+    source: /
+    target: /host
+```
+
+What changes:
+
+- **New files belong to the folder they are made in.** Owner, group and mode come
+  from the parent: root in `/etc`, you in `/DATA/Documents`, the app's user in an
+  app's folder. A copy keeps its own permission bits, as `cp` does.
+- **`/proc`, `/sys` and `/dev` are not shown.** They are not files on a disk.
+- **The top-level system folders (`/etc`, `/usr`, `/var`, ...) and the data folder
+  cannot be moved, renamed or deleted.** Everything inside them can.
+- **Nothing is created at startup**, and the sidebar lists only folders that exist.
+
+A delete still goes to the trash. From another disk it is a copy first, which keeps
+owner, mode and modification time but not hardlinks, ACLs or extended attributes.
+Disks mounted after the app started appear once it is restarted.
 
 ### Directories the app creates
 

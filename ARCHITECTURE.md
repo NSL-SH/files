@@ -72,6 +72,12 @@ On top of that, the vfs enforces:
   own trash, "delete" something into the trash twice, or drop a file into the
   tus staging directory and watch it get garbage-collected. The Trash view
   reaches that content through `internal/trash`, never through the vfs.
+- **Absolute links.** `os.Root` refuses every absolute symlink, even one that
+  points inside the tree. `vfs.Resolve` maps such a target back into the tree
+  before the open, and refuses one that leads outside. The open itself still goes
+  through `os.Root`.
+- **Protected folders.** `vfs.Protected` refuses to move, rename or delete a folder
+  holding `STATE_DIR` and, with `HOST_ROOT`, the system's top-level folders.
 - **Symlink policy.** Symlinks are *listed* (with a distinct kind, so the UI can
   show them) but never followed out of the root — which `os.Root` enforces for
   us. A symlink whose target is inside the root works normally.
@@ -121,6 +127,8 @@ Application rules, in `internal/ownership`:
   Editing an app's `config.yaml` must not silently re-home it to `PUID` and
   break the app that owns it. This asymmetry is deliberate and is the rule most
   likely to be "simplified" away by a later change.
+- **`HOST_ROOT`:** no single uid is right on a whole server, so `Owner.In` takes the
+  owner and mode from the parent folder instead. Copies keep their permission bits.
 - **Copying:** the copy is a new file, so it gets `PUID:PGID` and the configured
   mode. **Moving** (rename) does not touch ownership at all — the inode is the
   same one.

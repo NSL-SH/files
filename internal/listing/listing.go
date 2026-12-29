@@ -38,6 +38,8 @@ type Entry struct {
 	// Thumb is true when this entry has a format the thumbnailer can decode, so
 	// the grid knows whether to request one at all.
 	Thumb bool `json:"thumb,omitempty"`
+	// LinkDir marks a symlink that leads to a folder, so the UI opens it as one.
+	LinkDir bool `json:"linkDir,omitempty"`
 }
 
 // Page is one slice of a directory.
@@ -97,6 +99,11 @@ func Read(f *vfs.FS, virtual string, opt Options) (*Page, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The real path from here on, so a folder reached through a link is shown, and
+	// written to, where it really is.
+	if rel, err = f.Resolve(rel); err != nil {
+		return nil, err
+	}
 	dir, err := f.Root().Open(rel)
 	if err != nil {
 		return nil, err
@@ -152,7 +159,9 @@ func readEntries(f *vfs.FS, dir *os.File, rel string, hidden bool) (entries []En
 			if f.Hidden(childRel) {
 				continue
 			}
-			entries = append(entries, ToEntry(de, childRel))
+			e := ToEntry(de, childRel)
+			e.LinkDir = e.Kind == KindSymlink && f.LinksToDir(childRel)
+			entries = append(entries, e)
 		}
 		if err == io.EOF {
 			break

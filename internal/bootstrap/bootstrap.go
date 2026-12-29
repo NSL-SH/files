@@ -27,10 +27,8 @@ import (
 
 // Roots are the directories the sidebar links to, in the order it lists them.
 //
-// The UI's copy of this list is `roots` in web/src/lib/browse.svelte.ts — it
-// carries the virtual paths and the display names, this one only the names to
-// create. Change one and change the other: a shortcut with no directory behind
-// it is the bug this package exists to prevent.
+// The UI gets its shortcuts from GET /api/config, which is built from this list,
+// so a shortcut always has a directory behind it.
 //
 // AppData is included for completeness; the state directory underneath it
 // (AppData/files) means it gets created either way.
@@ -43,7 +41,13 @@ var Roots = []string{"Documents", "Downloads", "Media", "AppData"}
 // write, is a real deployment to serve — read-only browsing still works, and a
 // file manager that refuses to start is a worse outcome than one with a
 // shortcut that errors. Every failure is logged instead.
+//
+// In HostRoot mode it does nothing: the root is a real server's "/", and a
+// /Documents there would be litter. The sidebar lists only what exists instead.
 func EnsureRoots(cfg config.Config) {
+	if cfg.HostRoot {
+		return
+	}
 	fsys, err := vfs.New(cfg)
 	if err != nil {
 		log.Printf("WARNING: cannot prepare data root: %v", err)

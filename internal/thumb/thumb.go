@@ -191,7 +191,7 @@ func (c *Cache) GetContext(ctx context.Context, virtual string, width int) ([]by
 }
 
 func (c *Cache) generate(rel string, width int) ([]byte, error) {
-	f, err := c.fs.Root().Open(rel)
+	f, err := c.fs.Open("/" + rel)
 	if err != nil {
 		return nil, err
 	}

@@ -46,7 +46,23 @@ var (
 
 	// ErrNotRegular is returned by Open for a named pipe, socket or device.
 	ErrNotRegular = errors.New("not a regular file")
+
+	// ErrProtected is returned for a move, rename or delete that would break the
+	// server or this app.
+	ErrProtected = errors.New("this folder is part of the system and cannot be moved, renamed or deleted")
 )
+
+// pseudo are the kernel's own trees. In HostRoot mode they are left out: they are
+// not files on a disk, and reading or walking them has side effects.
+var pseudo = map[string]bool{"proc": true, "sys": true, "dev": true}
+
+// system are the top-level directories a server does not run without. A
+// delete-to-trash of /usr is one rename, and nothing would be left to undo it.
+var system = map[string]bool{
+	"bin": true, "boot": true, "etc": true, "home": true, "lib": true, "lib32": true,
+	"lib64": true, "libx32": true, "media": true, "mnt": true, "opt": true, "root": true,
+	"run": true, "sbin": true, "srv": true, "tmp": true, "usr": true, "var": true,
+}
 
 // FS is a confined view of one directory tree.
 type FS struct {
@@ -55,6 +71,13 @@ type FS struct {
 	// stateRel is the state directory expressed relative to the data root, e.g.
 	// "AppData/files".
 	stateRel string
+
+	// hostRoot, dataRel: see config.HostRoot and config.HostDataDir.
+	hostRoot bool
+	dataRel  string
+
+	// linkBase is the path an absolute symlink's target is written from.
+	linkBase string
 }
 
 // New opens the data root. It fails if the root is missing or is not a
@@ -74,7 +97,13 @@ func New(cfg config.Config) (*FS, error) {
 		_ = root.Close()
 		return nil, fmt.Errorf("locate state dir: %w", err)
 	}
-	return &FS{root: root, stateRel: filepath.ToSlash(rel)}, nil
+	f := &FS{root: root, stateRel: filepath.ToSlash(rel), hostRoot: cfg.HostRoot}
+	f.linkBase = path.Clean(filepath.ToSlash(cfg.DataRoot))
+	if cfg.HostRoot {
+		f.linkBase = "/"
+		f.dataRel = strings.Trim(path.Clean("/"+cfg.HostDataDir), "/")
+	}
+	return f, nil
 }
 
 // Close releases the root descriptor.
@@ -142,6 +171,9 @@ func (f *FS) Clean(virtual string) (string, error) {
 // the trash a second time, or drop a file into the tus staging area that the GC
 // then eats.
 func (f *FS) hidden(rel string) bool {
+	if first, _, _ := strings.Cut(rel, "/"); f.hostRoot && pseudo[first] {
+		return true
+	}
 	if f.stateRel == "" || f.stateRel == "." {
 		return false
 	}
@@ -152,6 +184,96 @@ func (f *FS) hidden(rel string) bool {
 // directory. Exported for the listing code, which must skip such an entry
 // rather than fail on it.
 func (f *FS) Hidden(rel string) bool { return f.hidden(rel) }
+
+// Protected refuses a move, rename or delete of rel when it holds this app's own
+// state or, in HostRoot mode, when it is one of the system's top-level
+// directories or the data folder.
+func (f *FS) Protected(rel string) error {
+	if strings.HasPrefix(f.stateRel, rel+"/") {
+		return ErrProtected
+	}
+	if f.hostRoot && (system[rel] || rel == f.dataRel) {
+		return ErrProtected
+	}
+	return nil
+}
+
+// maxLinks bounds Resolve, like the kernel's own limit.
+const maxLinks = 40
+
+// Resolve follows every symlink in rel and returns the real root-relative path.
+//
+// os.Root follows a relative link but refuses every absolute one, and servers are
+// full of those (/etc/alternatives, /var/run). The target is written as the host
+// spells it, so it is mapped back into the tree: from "/" in HostRoot mode, from
+// the data root's own path otherwise. A target outside the tree is an error.
+//
+// This only picks a path. The open that follows still goes through os.Root, so a
+// link swapped in afterwards cannot lead out.
+func (f *FS) Resolve(rel string) (string, error) {
+	todo := strings.Split(rel, "/")
+	done := "."
+	links := 0
+	for len(todo) > 0 {
+		seg := todo[0]
+		todo = todo[1:]
+		switch seg {
+		case "", ".":
+			continue
+		case "..":
+			if done == "." && !f.hostRoot {
+				return "", fmt.Errorf("%w: the link leads outside the data folder", ErrInvalidPath)
+			}
+			done = path.Dir(done)
+			continue
+		}
+		next := path.Join(done, seg)
+		if f.hidden(next) {
+			return "", fmt.Errorf("%w: /%s", ErrHidden, next)
+		}
+		fi, err := f.root.Lstat(next)
+		if errors.Is(err, fs.ErrNotExist) && len(todo) == 0 {
+			return next, nil // the caller may be about to create it
+		}
+		if err != nil {
+			return "", err
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			done = next
+			continue
+		}
+		if links++; links > maxLinks {
+			return "", fmt.Errorf("%w: too many links", ErrInvalidPath)
+		}
+		target, err := f.root.Readlink(next)
+		if err != nil {
+			return "", err
+		}
+		if path.IsAbs(target) {
+			target = path.Clean(target)
+			inside := target
+			if f.linkBase != "/" {
+				if target != f.linkBase && !strings.HasPrefix(target, f.linkBase+"/") {
+					return "", fmt.Errorf("%w: the link leads outside the data folder", ErrInvalidPath)
+				}
+				inside = strings.TrimPrefix(target, f.linkBase)
+			}
+			done, target = ".", inside
+		}
+		todo = append(strings.Split(target, "/"), todo...)
+	}
+	return done, nil
+}
+
+// LinksToDir reports whether the symlink at rel leads to a directory in the tree.
+func (f *FS) LinksToDir(rel string) bool {
+	real, err := f.Resolve(rel)
+	if err != nil {
+		return false
+	}
+	fi, err := f.root.Lstat(real)
+	return err == nil && fi.IsDir()
+}
 
 // Root exposes the underlying os.Root.
 //
@@ -171,24 +293,31 @@ func (f *FS) Root() *os.Root { return f.root }
 // "AppData/files". The trash and upload packages build their paths from it.
 func (f *FS) StateRel() string { return f.stateRel }
 
-// Open opens a file or directory for reading.
+// Open opens a file or directory for reading, following symlinks (see Resolve).
 //
-// Anything else is refused before the open: opening a named pipe blocks until a
-// writer appears, which may be never, and no request context can interrupt it.
-// Stat follows symlinks, so a link to a regular file still opens.
+// Anything else is refused. O_NONBLOCK because opening a named pipe otherwise
+// blocks until a writer appears, which may be never, and no request context can
+// interrupt it; it changes nothing for a file.
 func (f *FS) Open(virtual string) (*os.File, error) {
 	rel, err := f.Clean(virtual)
 	if err != nil {
 		return nil, err
 	}
-	fi, err := f.root.Stat(rel)
+	if rel, err = f.Resolve(rel); err != nil {
+		return nil, err
+	}
+	h, err := f.root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ENXIO) {
+		return nil, ErrNotRegular // a socket
+	}
 	if err != nil {
 		return nil, err
 	}
-	if !fi.Mode().IsRegular() && !fi.IsDir() {
+	if fi, err := h.Stat(); err == nil && !fi.Mode().IsRegular() && !fi.IsDir() {
+		_ = h.Close()
 		return nil, ErrNotRegular
 	}
-	return f.root.Open(rel)
+	return h, nil
 }
 
 // Lstat reports on the link itself, which is what a listing wants: a symlink

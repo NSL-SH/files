@@ -130,7 +130,13 @@ func Write(f *vfs.FS, owner ownership.Owner, virtual, content string, baseMtime 
 	if err != nil {
 		return time.Time{}, err
 	}
+	// Save to the file a link leads to. Writing to the link itself would replace it
+	// with a regular file and leave the real one unchanged.
+	if rel, err = f.Resolve(rel); err != nil {
+		return time.Time{}, err
+	}
 	root := f.Root()
+	owner = owner.In(root, rel)
 
 	// Validate before touching the disk. A compose file that does not parse
 	// should never reach the filesystem: on a PCS this editor is used on app
@@ -159,7 +165,7 @@ func Write(f *vfs.FS, owner ownership.Owner, virtual, content string, baseMtime 
 	var suffix [8]byte
 	_, _ = rand.Read(suffix[:])
 	tmpRel := path.Join(path.Dir(rel), ".save-"+hex.EncodeToString(suffix[:])+".tmp")
-	tmp, err := root.OpenFile(tmpRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, owner.FileMode)
+	tmp, err := root.OpenFile(tmpRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, owner.FileMode.Perm()&0o700)
 	if err != nil {
 		return time.Time{}, err
 	}

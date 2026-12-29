@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { browse } from '../browse.svelte'
+  import { browse, opensAsFolder } from '../browse.svelte'
   import { clipboard } from '../clipboard.svelte'
   import * as act from '../actions'
   import { media } from '../media.svelte'
@@ -31,7 +31,7 @@
   }
 
   async function doDownload() {
-    const files = selected.filter((s) => s.kind !== 'dir')
+    const files = selected.filter((s) => !opensAsFolder(s))
     if (files.length === 0) {
       onstatus('Folders cannot be downloaded. Use SMB for bulk transfers.')
       return

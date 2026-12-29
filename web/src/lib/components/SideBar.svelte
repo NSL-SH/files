@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { browse, roots, TRASH_PATH } from '../browse.svelte'
+  import { browse, TRASH_PATH } from '../browse.svelte'
+  import { settings } from '../settings.svelte'
   import { rootIcon } from '../icons'
 
   interface Props {
@@ -13,9 +14,14 @@
      chevrons — so this is a plain list, not a tree widget. -->
 <nav class="nav-bar scrollbars-light">
   <section>
-    <h3>Files</h3>
+    <h3>
+      Files
+      {#if settings.hostRoot}
+        <span class="root-badge" title="You are root here: every file on this server can be changed">root</span>
+      {/if}
+    </h3>
     <ul class="list-container">
-      {#each roots as root (root.path)}
+      {#each settings.roots as root (root.path)}
         <li>
           <button
             class="list-item"
@@ -60,6 +66,16 @@
     margin: 0;
     padding: 0.75rem 1.25rem;
     text-align: left;
+  }
+  /* Files and Files (root) look the same; this is what tells the tabs apart. */
+  .root-badge {
+    margin-left: 0.375rem;
+    padding: 0.0625rem 0.4375rem;
+    border-radius: 999px;
+    background: #c62828;
+    color: #fff;
+    font-size: 12px;
+    vertical-align: middle;
   }
   .list-container {
     list-style: none;

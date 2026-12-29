@@ -103,6 +103,9 @@ func (s *Store) Put(virtual string) (Item, error) {
 	if srcRel == "." {
 		return Item{}, errors.New("the data root itself cannot be deleted")
 	}
+	if err := s.fs.Protected(srcRel); err != nil {
+		return Item{}, err
+	}
 	root := s.fs.Root()
 	fi, err := root.Lstat(srcRel)
 	if err != nil {
@@ -283,7 +286,7 @@ func (s *Store) Restore(id string, policy fsop.Policy) (string, error) {
 	// The original parent may have been deleted in the meantime. Recreate it
 	// with the configured ownership rather than failing the restore.
 	if parent := path.Dir(destRel); parent != "." && parent != "/" {
-		if err := root.MkdirAll(parent, s.owner.DirMode); err != nil {
+		if err := fsop.MkdirAll(root, parent, s.owner); err != nil {
 			return "", err
 		}
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/yundera/files/internal/bootstrap"
 	"github.com/yundera/files/internal/config"
 	"github.com/yundera/files/internal/jobs"
 	"github.com/yundera/files/internal/live"
@@ -202,7 +203,43 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"searchMaxDepth": s.cfg.SearchMaxDepth,
 		"trashEnabled":   true,
 		"uploadEnabled":  s.upload != nil,
+		"hostRoot":       s.cfg.HostRoot,
+		"roots":          s.roots(),
 	})
+}
+
+// shortcut is one sidebar entry.
+type shortcut struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// roots lists the sidebar's shortcuts. Outside HostRoot mode they are fixed and
+// bootstrap has created them; on a server's own "/" nothing is created, so only
+// the folders that exist are offered.
+func (s *Server) roots() []shortcut {
+	if !s.cfg.HostRoot {
+		out := []shortcut{{"DATA", "/"}}
+		for _, name := range bootstrap.Roots {
+			out = append(out, shortcut{name, "/" + name})
+		}
+		return out
+	}
+	out := []shortcut{{"Server", "/"}}
+	if s.fs == nil {
+		return out
+	}
+	data := path.Clean("/" + s.cfg.HostDataDir)
+	candidates := []shortcut{{"System settings", "/etc"}, {"Logs", "/var/log"}, {"Root home", "/root"}}
+	for _, name := range bootstrap.Roots {
+		candidates = append(candidates, shortcut{name, path.Join(data, name)})
+	}
+	for _, c := range candidates {
+		if fi, err := s.fs.Lstat(c.Path); err == nil && fi.IsDir() {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // broadcastJobs pushes the current job list to anyone watching the tray.

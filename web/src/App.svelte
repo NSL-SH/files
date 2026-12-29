@@ -18,12 +18,14 @@
   import { search } from './lib/search.svelte'
   import DropZone from './lib/components/DropZone.svelte'
   import { uploads } from './lib/uploads.svelte'
-  import { browse, TRASH_PATH } from './lib/browse.svelte'
+  import { browse, opensAsFolder, TRASH_PATH } from './lib/browse.svelte'
+  import { settings } from './lib/settings.svelte'
   import { clipboard } from './lib/clipboard.svelte'
   import { live } from './lib/live.svelte'
   import * as act from './lib/actions'
   import type { Entry, SortKey } from './lib/types'
 
+  settings.load()
   browse.load('/')
   live.connect()
 
@@ -76,7 +78,7 @@
    *  Opening a folder from search results leaves the search — otherwise the
    *  results stay on screen while the breadcrumb says somewhere else. */
   function openEntry(entry: Entry) {
-    if (entry.kind === 'dir') {
+    if (opensAsFolder(entry)) {
       search.clear()
       browse.open(entry)
     } else {
@@ -119,7 +121,7 @@
 
   /** What the viewer swipes through: the files of whatever is on screen. */
   function viewable() {
-    return (search.active ? search.results : browse.entries).filter((e) => e.kind !== 'dir')
+    return (search.active ? search.results : browse.entries).filter((e) => !opensAsFolder(e))
   }
 
   function stepViewer(delta: number) {

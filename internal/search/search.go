@@ -107,7 +107,9 @@ func Run(f *vfs.FS, cfg config.Config, virtual, q string) (*Result, error) {
 		}
 
 		if strings.Contains(strings.ToLower(name), needle) {
-			res.Entries = append(res.Entries, listing.ToEntry(d, p))
+			e := listing.ToEntry(d, p)
+			e.LinkDir = e.Kind == listing.KindSymlink && f.LinksToDir(p)
+			res.Entries = append(res.Entries, e)
 			if len(res.Entries) >= MaxResults {
 				res.Truncated = true
 				return fs.SkipAll

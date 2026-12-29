@@ -282,6 +282,17 @@ func (r *Registry) resolveAll(paths []string) ([]string, error) {
 	return out, nil
 }
 
+// refuseProtected rejects a move or delete of a folder the server or this app
+// cannot lose (see vfs.Protected).
+func (r *Registry) refuseProtected(rels []string) error {
+	for _, rel := range rels {
+		if err := r.fs.Protected(rel); err != nil {
+			return fmt.Errorf("/%s: %w", rel, err)
+		}
+	}
+	return nil
+}
+
 // StartCopy copies a selection into dest.
 func (r *Registry) StartCopy(sources []string, dest string, policy fsop.Policy) (string, error) {
 	srcRels, err := r.resolveAll(sources)
@@ -370,6 +381,10 @@ func (r *Registry) StartMove(sources []string, dest string, policy fsop.Policy) 
 		return "", err
 	}
 
+	if err := r.refuseProtected(srcRels); err != nil {
+		return "", err
+	}
+
 	return r.start(KindMove, sources, dest, func(st *State, cancel <-chan struct{}) error {
 		root := r.fs.Root()
 		parents := map[string]bool{}
@@ -410,6 +425,9 @@ func (r *Registry) StartMove(sources []string, dest string, policy fsop.Policy) 
 func (r *Registry) StartDelete(paths []string) (string, error) {
 	srcRels, err := r.resolveAll(paths)
 	if err != nil {
+		return "", err
+	}
+	if err := r.refuseProtected(srcRels); err != nil {
 		return "", err
 	}
 	return r.start(KindDelete, paths, "", func(st *State, cancel <-chan struct{}) error {

@@ -9,6 +9,8 @@ export interface Entry {
   mode: string
   ext?: string
   thumb?: boolean
+  /** A symlink that leads to a folder. */
+  linkDir?: boolean
 }
 
 /** A file opened for editing, as GET /api/file/text returns it. */
