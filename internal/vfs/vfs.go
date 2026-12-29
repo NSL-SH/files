@@ -313,7 +313,12 @@ func (f *FS) Open(virtual string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if fi, err := h.Stat(); err == nil && !fi.Mode().IsRegular() && !fi.IsDir() {
+	fi, err := h.Stat()
+	if err != nil {
+		_ = h.Close()
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() && !fi.IsDir() {
 		_ = h.Close()
 		return nil, ErrNotRegular
 	}

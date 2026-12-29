@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path"
 	"strconv"
@@ -313,7 +314,9 @@ func (c *copier) tree(srcRel string, parent *os.Root, name string) error {
 			if err := stampDir(d, func(f *os.File) { ownership.CaptureAll(fi).Restore(f) }); err != nil {
 				return err
 			}
-			_ = d.Chtimes(".", fi.ModTime(), fi.ModTime())
+			if err := d.Chtimes(".", fi.ModTime(), fi.ModTime()); err != nil {
+				log.Printf("WARNING: cannot keep modification time of %s: %v", srcRel, err)
+			}
 		}
 		return nil
 
@@ -334,7 +337,11 @@ func (c *copier) tree(srcRel string, parent *os.Root, name string) error {
 			uid, gid = p.UID, p.GID
 		}
 		if uid >= 0 && gid >= 0 {
-			_ = parent.Lchown(name, uid, gid)
+			// Logged for a move only, where the original owner is lost. In a plain
+			// copy it would be one line per link wherever chown is not possible.
+			if err := parent.Lchown(name, uid, gid); err != nil && c.preserve {
+				log.Printf("WARNING: cannot keep ownership of %s: %v", srcRel, err)
+			}
 		}
 		return nil
 
@@ -448,7 +455,9 @@ func (c *copier) file(fi os.FileInfo, srcRel string, parent *os.Root, name strin
 		return err
 	}
 	if c.preserve {
-		_ = parent.Chtimes(name, fi.ModTime(), fi.ModTime())
+		if err := parent.Chtimes(name, fi.ModTime(), fi.ModTime()); err != nil {
+			log.Printf("WARNING: cannot keep modification time of %s: %v", srcRel, err)
+		}
 	}
 	return nil
 }
