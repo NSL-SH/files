@@ -21,6 +21,11 @@ jobs:
 
       - run: go test ./...
 
+      # The tests that chown to another uid skip without root. Only the test
+      # binaries run under sudo; the build stays with the runner's user. -v shows
+      # any test that still skips.
+      - run: go test -v -exec sudo ./internal/fsop ./internal/ownership
+
   web:
     runs-on: ubuntu-latest
     defaults:
