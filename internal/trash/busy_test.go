@@ -147,3 +147,42 @@ func TestCancelledPutCanBeRetried(t *testing.T) {
 		t.Errorf("Put after a cancel: %v", err)
 	}
 }
+
+// A finished Restore gives up its claim on the path.
+func TestRestoredItemCanBeDeletedAgain(t *testing.T) {
+	s, _, root := newStore(t)
+	writeFile(t, root, "Documents/note", "x")
+	item, err := s.Put("/Documents/note", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Restore(item.ID, fsop.Skip); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Put("/Documents/note", nil); err != nil {
+		t.Errorf("Put after a restore: %v", err)
+	}
+}
+
+// So does a failed one, on the entry too.
+func TestFailedRestoreCanBeRetried(t *testing.T) {
+	s, _, root := newStore(t)
+	writeFile(t, root, "Documents/note", "payload")
+	item, err := s.Put("/Documents/note", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := errors.New("broken")
+	s.move = func(*os.Root, string, string, ownership.Owner, fsop.Progress) error { return broken }
+	if _, err := s.Restore(item.ID, fsop.Skip); !errors.Is(err, broken) {
+		t.Fatalf("Restore = %v; want the move's error", err)
+	}
+	s.move = fsop.Move
+	if _, err := s.Restore(item.ID, fsop.Skip); err != nil {
+		t.Fatalf("second Restore: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(root, "Documents/note"))
+	if err != nil || string(b) != "payload" {
+		t.Errorf("restored = %q, %v", b, err)
+	}
+}

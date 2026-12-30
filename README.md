@@ -52,7 +52,7 @@ docker compose up -d --build  # http://localhost:8080
 bash dev/build.sh web    # build the UI into internal/ui/dist
 bash dev/build.sh go     # go build ./...
 bash dev/build.sh test   # go vet ./... && go test ./...
-bash dev/build.sh check  # svelte-check; run `web` first, it installs the npm packages
+bash dev/build.sh check  # svelte-check and the web tests; run `web` first, it installs the npm packages
 bash dev/build.sh all    # web + go + test, the default
 bash dev/build.sh tidy   # go mod tidy
 ```
@@ -63,7 +63,7 @@ With Go 1.26 and Node 22 installed, the native equivalents are:
 (cd web && npm ci && npm run build)  # must run before go build
 go build ./cmd/files                 # writes ./files
 go vet ./... && go test ./...
-(cd web && npm run check)
+(cd web && npm run check && npm test)
 ```
 
 The order matters: the Go binary embeds `internal/ui/dist`, so a `go build` before

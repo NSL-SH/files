@@ -27,7 +27,7 @@ usage: dev/build.sh <command>
   web      vite build -> internal/ui/dist   (MUST run before `go build`)
   go       go build ./...
   test     go vet ./... && go test ./...
-  check    svelte-check
+  check    svelte-check and the web tests
   all      web + go + test
   tidy     go mod tidy
 EOF
@@ -37,7 +37,7 @@ case "${1:-all}" in
   web)   node_run npm ci --no-audit --no-fund && node_run npm run build ;;
   go)    go_run go build ./... ;;
   test)  go_run go vet ./... && go_run go test ./... ;;
-  check) node_run npm run check ;;
+  check) node_run npm run check && node_run npm test ;;
   tidy)  go_run go mod tidy ;;
   all)
     # Order is not arbitrary: vite writes the directory that //go:embed reads, so

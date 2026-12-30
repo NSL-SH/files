@@ -38,6 +38,24 @@ func regFor(t *testing.T, cfg config.Config) *Registry {
 	return New(f, cfg, trash.New(f, cfg))
 }
 
+// twoDisks returns two folders on different filesystems, and skips the test when
+// there is only one.
+func twoDisks(t *testing.T) (src, dst string) {
+	t.Helper()
+	src, err := os.MkdirTemp("/dev/shm", "files-test")
+	if err != nil {
+		t.Skip("no second filesystem")
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(src) })
+	dst = t.TempDir()
+	probe := filepath.Join(src, "probe")
+	write(t, src, "probe", "")
+	if err := os.Rename(probe, filepath.Join(dst, "probe")); !vfs.IsCrossDevice(err) {
+		t.Skip("no second filesystem")
+	}
+	return src, dst
+}
+
 // On a merged-usr system /bin is a link, and a rename onto a link replaces it. A
 // move with Overwrite must not do that to a protected name.
 func TestMoveDoesNotReplaceAProtectedLink(t *testing.T) {
@@ -93,19 +111,9 @@ func TestMoveDoesNotReplaceAnEmptyProtectedFolder(t *testing.T) {
 // From another disk a move merges into the folder that is there. That replaces
 // nothing, so a protected folder accepts it.
 func TestMoveFromAnotherDiskMergesIntoAProtectedFolder(t *testing.T) {
-	src, err := os.MkdirTemp("/dev/shm", "files-test")
-	if err != nil {
-		t.Skip("no second filesystem")
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(src) })
-	dst := t.TempDir()
+	src, dst := twoDisks(t)
 	write(t, src, "AppData/new", "new")
 	write(t, dst, "AppData/old", "old")
-	probe := filepath.Join(src, "probe")
-	write(t, src, "probe", "")
-	if err := os.Rename(probe, filepath.Join(dst, "probe")); !vfs.IsCrossDevice(err) {
-		t.Skip("no second filesystem")
-	}
 
 	// AppData is protected because it holds the state folder.
 	r := regFor(t, config.Config{DataRoot: "/", StateDirPath: filepath.Join(dst, "AppData/files"),
