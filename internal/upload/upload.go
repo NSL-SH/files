@@ -19,6 +19,7 @@
 package upload
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -115,6 +116,9 @@ func New(f *vfs.FS, cfg config.Config) (*Manager, error) {
 		return nil, err
 	}
 	m.tus = h
+
+	// Before the handler is reachable and before the collector can delete them.
+	m.commitInterrupted()
 
 	go m.collectAbandoned()
 	return m, nil
@@ -221,6 +225,53 @@ func (m *Manager) finish(hook tus.HookEvent) (tus.HTTPResponse, error) {
 	}
 	return tus.HTTPResponse{}, tus.NewError(
 		"ERR_COMMIT_FAILED", "the upload could not be saved: "+err.Error(), http.StatusUnprocessableEntity)
+}
+
+// commitInterrupted commits the uploads that were complete when the process
+// stopped, before their own commit was done.
+//
+// Nothing else would: tusd calls finish only after a chunk, and a client that
+// resumes such an upload sees a full offset, reports success and sends none.
+func (m *Manager) commitInterrupted() {
+	root := m.fs.Root()
+	relDir := path.Join(m.fs.StateRel(), "uploads")
+	d, err := root.Open(relDir)
+	if err != nil {
+		log.Printf("upload: cannot look for interrupted commits: %v", err)
+		return
+	}
+	names, err := d.Readdirnames(-1)
+	_ = d.Close()
+	if err != nil {
+		log.Printf("upload: cannot look for interrupted commits: %v", err)
+		return
+	}
+	for _, n := range names {
+		id, ok := strings.CutSuffix(n, ".info")
+		if !ok {
+			continue
+		}
+		b, err := root.ReadFile(path.Join(relDir, n))
+		if err != nil {
+			log.Printf("upload %s: read info: %v", id, err)
+			continue
+		}
+		var info tus.FileInfo
+		if err := json.Unmarshal(b, &info); err != nil {
+			log.Printf("upload %s: read info: %v", id, err)
+			continue
+		}
+		// The size of the data file is the offset; the sidecar's is never updated.
+		fi, err := root.Lstat(path.Join(relDir, id))
+		if err != nil || !fi.Mode().IsRegular() || info.SizeIsDeferred || fi.Size() != info.Size {
+			continue
+		}
+		info.ID = id
+		// finish logs a failure, and drops the upload so the client sends it again.
+		if _, err := m.finish(tus.HookEvent{Upload: info}); err == nil {
+			log.Printf("upload %s: finished an interrupted commit", id)
+		}
+	}
 }
 
 // commit moves a finished upload out of staging and into the user's tree.
