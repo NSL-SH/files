@@ -48,8 +48,9 @@ class UploadQueue {
       const upload = new tus.Upload(file, {
         endpoint: '/api/tus/',
         // Resume across a page reload: the client stores the upload URL keyed
-        // by file fingerprint, so a refresh mid-upload picks up where it left
-        // off rather than starting again.
+        // by file fingerprint, and #start looks it up when the same file is
+        // added again, so it picks up where it left off rather than starting
+        // again.
         storeFingerprintForResuming: true,
         removeFingerprintOnSuccess: true,
         retryDelays: [0, 1000, 3000, 5000, 10000],
@@ -74,8 +75,32 @@ class UploadQueue {
         onError: (err) => this.#patch(id, { status: 'error', error: String(err) }),
       })
       this.#handles.set(id, upload)
-      upload.start()
+      void this.#start(upload, dest, relativePath ?? '')
     }
+  }
+
+  /** Start an upload, continuing the one a page reload interrupted if there is
+   *  one. If the server no longer has it, the client creates a new upload. */
+  async #start(upload: tus.Upload, dest: string, relativePath: string) {
+    // A failed lookup only costs the resume, never the upload.
+    const stored = await upload.findPreviousUploads().catch(() => [])
+    // The server commits to the destination given at creation, and the
+    // fingerprint does not cover it: without this check, a file added to another
+    // folder would land in the first one. An upload already in the queue is
+    // skipped, so adding a file twice still uploads it twice.
+    const queued = new Set([...this.#handles.values()].map((h) => h.url))
+    const [previous] = stored
+      .filter(
+        (p) =>
+          p.uploadUrl &&
+          !queued.has(p.uploadUrl) &&
+          p.metadata.dest === dest &&
+          p.metadata.relativePath === relativePath,
+      )
+      // Newest first: the server drops abandoned uploads after a day.
+      .sort((a, b) => Date.parse(b.creationTime) - Date.parse(a.creationTime))
+    if (previous) upload.resumeFromPreviousUpload(previous)
+    upload.start()
   }
 
   #patch(id: string, patch: Partial<UploadItem>) {

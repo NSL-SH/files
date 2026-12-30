@@ -103,7 +103,7 @@ Use the Samba app and mount the share for anything bulk or structured.
 **Upload**
 - Chunked, resumable uploads over the [tus](https://tus.io) protocol, as FileBrowser does
 - Drag-and-drop of files and of whole folders, plus file and folder pickers
-- An upload tray with per-file progress, cancel, and resume across a page reload
+- An upload tray with per-file progress, pause, resume and cancel. After a page reload the tray is empty; add the same file to the same folder again within 24 hours and its upload resumes
 
 **View and edit**
 - Images (with thumbnails in the grid), video and audio with seeking, PDF
