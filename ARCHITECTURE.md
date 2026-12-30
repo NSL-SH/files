@@ -165,7 +165,7 @@ apps is worth more than a second discriminator that duplicates the status line.
 |---|---|
 | `GET /api/fs/list?path=&sort=&order=&hidden=` | One page of entries: name, kind (`file`/`dir`/`symlink`), size, mtime, mode, whether a thumbnail is available. Paginated by cursor — a Downloads folder with 200k files must not be one JSON blob. |
 | `GET /api/fs/stat?path=` | Single-entry lookup. The bundled UI does not currently use it. |
-| `GET /api/fs/tree?path=` | Directories only, for the sidebar tree: the immediate subdirectories of `path`, one level. |
+| `GET /api/fs/tree?path=` | Directories only: the immediate subdirectories of `path`, one level. The bundled UI does not currently use it. |
 | `GET /api/fs/search?path=&q=` | Bounded subtree name search. |
 
 ### Read
@@ -201,7 +201,7 @@ is not — it has an operation status bar with per-item progress and cancel. So
 |---|---|
 | `GET /api/jobs` | Current and recently finished jobs |
 | `POST /api/jobs/{id}/cancel` | Cooperative cancel at the next item boundary |
-| `GET /ws` | WebSocket. Channels `jobs`, `uploads` and `dir` — job progress and completion, upload state, and directory-changed hints so an open listing refreshes itself |
+| `GET /ws` | WebSocket. Channels `jobs`, `trash` and `dir` — job progress and completion, trash contents, and directory-changed hints so an open listing refreshes itself |
 
 The transport is a **WebSocket, not SSE**: `internal/live/hub.go` is lifted from
 maison, where one `GET /ws` endpoint multiplexes named channels over a shared
@@ -226,7 +226,7 @@ database, which the app does not have and should not get.
 | `GET /api/trash` | Items with original path, size, deleted-at |
 | `POST /api/trash/restore` | `{ids[], conflict}` |
 | `POST /api/trash/delete` | `{ids[]}` — permanent |
-| `POST /api/trash/empty` | Permanent, all of it |
+| `POST /api/trash/empty` | Permanent, everything except items still being moved to or from the trash |
 
 ### Upload
 
@@ -418,13 +418,13 @@ covers `/browse/*`, `/trash` and `/edit/*`.
 
 | Area | Components |
 |---|---|
-| Chrome | `TopBar` (breadcrumb, search, view toggle, sort), `SideBar` (roots + folder tree + Trash) |
-| Listing | `GridView`, `ListView`, `EntryIcon`, `EmptyState` |
-| Interaction | `ContextMenu`, `SelectionLayer` (marquee + keyboard), `DropZone` |
+| Chrome | The header in `App.svelte` (search, view toggle) with `Breadcrumb`, `SideBar` (roots + Trash), `Sheet` (the phone form of the menus), `Icon` (UI glyphs) |
+| Listing | `GridView`, `ListView`, `SearchResults`, `TrashView`, `EmptyState`; file-type icons come from `lib/icons.ts` |
+| Interaction | `ContextMenu`, `OperationToolbar` (actions on the selection), `DropZone`; selection state is in `lib/browse.svelte.ts`, keyboard shortcuts in `App.svelte` |
 | Long ops | `JobTray` — the CasaOS operation status bar |
-| Upload | `UploadTray`, `uploadQueue.svelte.ts` wrapping `tus-js-client` |
-| Modals | `NewFolder`, `NewFile`, `Rename`, `Details`, `ConfirmDelete`, `ConflictDialog` |
-| Viewers | `ImageViewer`, `MediaPlayer`, `PdfViewer`, `TextEditor` (CodeMirror 6), `MarkdownPreview` |
+| Upload | `UploadTray`, `lib/uploads.svelte.ts` wrapping `tus-js-client` |
+| Modals | `PromptModal` (new folder, new file, rename); delete is confirmed inline, in `ContextMenu` and the phone form of `OperationToolbar` |
+| Viewers | `Viewer` (image, video, audio, PDF; opens text in `TextEditor`), `TextEditor` (CodeMirror 6, with the Markdown preview), `ViewerBar` (the top bar both share) |
 
 The clipboard (cut/copy/paste) is client-side state: paste is what sends the
 `move` or `copy` request. Nothing is held server-side between the two, so a

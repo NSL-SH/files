@@ -78,7 +78,7 @@ The order matters: the Go binary embeds `internal/ui/dist`, so a `go build` befo
 **Browse**
 - Grid and list views, sort by name / size / modified / kind, ascending or descending
 - Breadcrumb navigation, keyboard navigation, multi-select (click, ctrl-click, shift-click, marquee)
-- Sidebar shortcuts for the tree roots (Documents, Downloads, Media, AppData) plus a folder tree
+- Sidebar shortcuts for the tree roots (Documents, Downloads, Media, AppData)
 - Hidden-file toggle
 - Name search inside the current folder's subtree (bounded walk, no index)
 
@@ -142,7 +142,7 @@ Use the Samba app and mount the share for anything bulk or structured.
 | Env | Meaning | Default |
 |---|---|---|
 | `DATA_ROOT` | The tree the app serves, as seen **inside** the container. Everything below it is browsable; nothing above it is reachable. | `/DATA` |
-| `STATE_DIR` | Where the app's own state lives — the trash, the thumbnail cache and the upload staging area. Hidden from the browse tree. | `${DATA_ROOT}/AppData/files` |
+| `STATE_DIR` | Where the app's own state lives — the trash, the thumbnail cache and the upload staging area. Hidden from the browse tree. Must be a subdirectory of `DATA_ROOT`; otherwise no file can be listed or changed. | `${DATA_ROOT}/AppData/files` |
 | `HOST_ROOT` | `true` when `DATA_ROOT` is a whole server's `/`, bind-mounted in. See [Whole-server mode](#whole-server-mode). | `false` |
 | `HOST_DATA_DIR` | Whole-server mode only: the server's data folder, as the host spells it. The sidebar's Documents, Downloads, Media and AppData point into it. | `/DATA` |
 | `PUID` | Numeric uid that owns everything the app creates. | `1000` |
