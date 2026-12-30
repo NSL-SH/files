@@ -52,19 +52,34 @@ func (c *copier) record(name string, as stamp) {
 // folder that is not empty: Remove, never RemoveAll.
 func (c *copier) undo(parent *os.Root) {
 	kept := 0
+	// Only the first unexpected error is logged, so a large tree does not flood the log.
+	var firstErr error
+	var firstRel string
 	for i := len(c.made) - 1; i >= 0; i-- {
 		m := c.made[i]
 		fi, err := parent.Lstat(m.rel)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if err != nil || stampOf(fi) != m.as || parent.Remove(m.rel) != nil {
-			kept++
+		if err == nil && stampOf(fi) == m.as {
+			if err = parent.Remove(m.rel); err == nil {
+				continue
+			}
+		}
+		kept++
+		// ErrExist also matches ENOTEMPTY: a folder that is not empty is expected.
+		if err != nil && firstErr == nil && !errors.Is(err, fs.ErrExist) {
+			firstErr, firstRel = err, m.rel
 		}
 	}
-	if kept > 0 {
-		log.Printf("move stopped: %d copied item(s) left in the destination, changed or used by others, or not removable", kept)
+	if kept == 0 {
+		return
 	}
+	if firstErr != nil {
+		log.Printf("WARNING: move stopped: %d copied item(s) left in the destination, changed or used by others, or not removable; first error: cannot remove %s: %v", kept, firstRel, firstErr)
+		return
+	}
+	log.Printf("move stopped: %d copied item(s) left in the destination, changed or used by others", kept)
 }
 
 // ownFile follows a file the copy created and is writing, to notice when somebody
