@@ -32,6 +32,7 @@ import (
 
 	"github.com/tus/tusd/v2/pkg/filestore"
 	tus "github.com/tus/tusd/v2/pkg/handler"
+	"github.com/tus/tusd/v2/pkg/memorylocker"
 	// tusd 2.10 still types Config.Logger as golang.org/x/exp/slog rather than
 	// the stdlib log/slog, so the logger has to be built from the same package.
 	// The two are API-compatible; this import goes away when tusd migrates.
@@ -82,6 +83,10 @@ func New(f *vfs.FS, cfg config.Config) (*Manager, error) {
 
 	composer := tus.NewStoreComposer()
 	store.UseIn(composer)
+	// One request at a time per upload. A reloaded page or a second tab can resume
+	// an upload whose last chunk is still arriving, and the store appends, so two
+	// writers would corrupt the file. In memory is enough: one process owns it.
+	memorylocker.New().UseIn(composer)
 
 	h, err := tus.NewUnroutedHandler(tus.Config{
 		BasePath: "/api/tus/",
