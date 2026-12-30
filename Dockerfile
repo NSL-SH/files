@@ -29,11 +29,11 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /files ./cmd/files
 #                    HTTPS call fail with an opaque x509 error
 #   tzdata           TZ names the container's timezone (log timestamps); without
 #                    the database every zone silently resolves to UTC
-# The base digest and the package versions pin what ships, so two builds of one
-# commit carry the same CA bundle and zone database. Versions are those of the
-# alpine v3.25 main repository; bump them together with the digest.
+# The base image is pinned by digest. The package versions are not: Alpine removes
+# a superseded version from its repository, so a pin breaks the build at the next
+# update and holds back CA bundle and time zone updates.
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
-RUN apk add --no-cache ca-certificates=20261020-r0 tzdata=2026f-r0
+RUN apk add --no-cache ca-certificates tzdata
 COPY --from=backend /files /files
 EXPOSE 8080
 ENTRYPOINT ["/files"]
