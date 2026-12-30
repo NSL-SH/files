@@ -35,7 +35,7 @@ func wantFile(t *testing.T, dir, name, body string, mode os.FileMode) {
 func TestOverwriteReplacesALinkInsteadOfFollowingIt(t *testing.T) {
 	for name, run := range map[string]func(*os.Root) error{
 		"copy": func(r *os.Root) error { return CopyTree(r, "backup/app", "app", owner, nil) },
-		"move": func(r *os.Root) error { return moveByCopy(r, "backup/app", "app", owner) },
+		"move": func(r *os.Root) error { return moveByCopy(r, "backup/app", "app", owner, nil) },
 	} {
 		for _, target := range []string{"../etc/shadow", "victim", "missing"} {
 			t.Run(name+" "+target, func(t *testing.T) {
@@ -146,7 +146,7 @@ func TestMoveByCopyKeepsModeAndTime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := moveByCopy(root, "src", "dst", owner); err != nil {
+	if err := moveByCopy(root, "src", "dst", owner, nil); err != nil {
 		t.Fatal(err)
 	}
 	for p, mode := range map[string]os.FileMode{"dst/sub/file": 0o640, "dst/sub": 0o710} {

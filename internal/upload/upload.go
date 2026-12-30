@@ -266,7 +266,7 @@ func (m *Manager) commit(info tus.FileInfo) error {
 		_ = f.Close()
 	}
 
-	if err := fsop.Move(root, stagedRel, finalRel, m.owner); errors.Is(err, fsop.ErrSourceNotRemoved) {
+	if err := fsop.Move(root, stagedRel, finalRel, m.owner, nil); errors.Is(err, fsop.ErrSourceNotRemoved) {
 		// The file did land; only the staged copy is left, for the collector.
 		log.Printf("upload %s: %v", info.ID, err)
 	} else if err != nil {

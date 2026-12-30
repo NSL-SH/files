@@ -27,6 +27,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"unicode/utf8"
@@ -249,20 +250,35 @@ func (f *FS) Resolve(rel string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		// Never path.Clean the target: that removes "x/.." as text, while the
+		// kernel applies ".." to the folder x leads to when x is a link. The loop
+		// does the same, one segment at a time.
+		segs := strings.Split(target, "/")
 		if path.IsAbs(target) {
-			target = path.Clean(target)
-			inside := target
-			if f.linkBase != "/" {
-				if target != f.linkBase && !strings.HasPrefix(target, f.linkBase+"/") {
-					return "", fmt.Errorf("%w: the link leads outside the data folder", ErrInvalidPath)
-				}
-				inside = strings.TrimPrefix(target, f.linkBase)
+			if segs, err = f.insideBase(segs); err != nil {
+				return "", err
 			}
-			done, target = ".", inside
+			done = "."
 		}
-		todo = append(strings.Split(target, "/"), todo...)
+		todo = append(segs, todo...)
 	}
 	return done, nil
+}
+
+// insideBase takes the segments of an absolute link target and returns those below
+// linkBase. A target that does not start with linkBase is an error.
+func (f *FS) insideBase(segs []string) ([]string, error) {
+	if f.linkBase == "/" {
+		return segs, nil
+	}
+	// Doubled slashes and "." mean nothing and must not defeat the comparison. The
+	// first segment is the empty one before the leading slash.
+	segs = append(segs[:1], slices.DeleteFunc(segs[1:], func(s string) bool { return s == "" || s == "." })...)
+	base := strings.Split(f.linkBase, "/")
+	if len(segs) < len(base) || !slices.Equal(segs[:len(base)], base) {
+		return nil, fmt.Errorf("%w: the link leads outside the data folder", ErrInvalidPath)
+	}
+	return segs[len(base):], nil
 }
 
 // LinksToDir reports whether the symlink at rel leads to a directory in the tree.

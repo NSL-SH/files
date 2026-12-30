@@ -1,9 +1,11 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/yundera/files/internal/fsop"
+	"github.com/yundera/files/internal/trash"
 )
 
 func (s *Server) requireTrash(w http.ResponseWriter) bool {
@@ -77,7 +79,10 @@ func (s *Server) handleTrashDelete(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if err := s.trash.Delete(body.IDs); err != nil {
+	if err := s.trash.Delete(body.IDs); errors.Is(err, trash.ErrBusy) {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	} else if err != nil {
 		fsError(w, err)
 		return
 	}

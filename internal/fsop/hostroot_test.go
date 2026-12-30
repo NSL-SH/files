@@ -60,7 +60,7 @@ func TestMoveAcrossFilesystemsKeepsOwnerModeAndTime(t *testing.T) {
 	}
 	defer root.Close()
 	o := ownership.Owner{UID: 1000, GID: 1000, DirMode: 0o775, FileMode: 0o664}
-	if err := Move(root, src[1:]+"/d", dst[1:]+"/d", o); err != nil {
+	if err := Move(root, src[1:]+"/d", dst[1:]+"/d", o, nil); err != nil {
 		t.Fatal(err)
 	}
 	fi, st := stat(t, filepath.Join(dst, "d/shadow"))

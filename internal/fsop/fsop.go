@@ -98,24 +98,28 @@ func uniqueName(root *os.Root, destRel string) (string, error) {
 // /etc/shadow must not turn into a readable file. Hardlinks, ACLs and extended
 // attributes are not carried over.
 //
+// prog is called during the fallback only, and can cancel it. It may be nil.
+//
 // On error the source is intact, unless the error is ErrSourceNotRemoved.
-func Move(root *os.Root, srcRel, destRel string, o ownership.Owner) error {
+func Move(root *os.Root, srcRel, destRel string, o ownership.Owner, prog Progress) error {
 	err := root.Rename(srcRel, destRel)
 	if err == nil || !vfs.IsCrossDevice(err) {
 		return err
 	}
-	return moveByCopy(root, srcRel, destRel, o)
+	return moveByCopy(root, srcRel, destRel, o, prog)
 }
 
-// moveByCopy is Move's fallback across a filesystem boundary.
-func moveByCopy(root *os.Root, srcRel, destRel string, o ownership.Owner) error {
+// moveByCopy is Move's fallback across a filesystem boundary. When the copy fails
+// or is cancelled, it takes back what it created and nothing else (see undo).
+func moveByCopy(root *os.Root, srcRel, destRel string, o ownership.Owner, prog Progress) error {
 	parent, err := root.OpenRoot(path.Dir(destRel))
 	if err != nil {
 		return err
 	}
 	defer parent.Close()
-	c := copier{root: root, o: o, preserve: true}
+	c := copier{root: root, o: o, preserve: true, prog: prog, track: true}
 	if err := c.tree(srcRel, parent, path.Base(destRel)); err != nil {
+		c.undo(parent)
 		return err
 	}
 	if err := root.RemoveAll(srcRel); err != nil {
@@ -254,6 +258,12 @@ type copier struct {
 	preserve bool
 	prog     Progress
 	done     int64
+
+	// track records in made what the copy creates, for undo. dir is the folder
+	// being filled, relative to the one the copy lands in.
+	track bool
+	made  []madeItem
+	dir   string
 }
 
 // owner is what to stamp on the copy of src.
@@ -290,6 +300,14 @@ func (c *copier) tree(srcRel string, parent *os.Root, name string) error {
 			return err
 		}
 		defer d.Close()
+		if created {
+			if dfi, err := d.Stat("."); err == nil {
+				c.record(name, stampOf(dfi))
+			}
+		}
+		outside := c.dir
+		c.dir = path.Join(outside, name)
+		defer func() { c.dir = outside }()
 		if !created {
 			// With Inherit, what is new in this folder belongs to its owner, which
 			// may not be the owner of the folder above.
@@ -348,6 +366,11 @@ func (c *copier) tree(srcRel string, parent *os.Root, name string) error {
 			// copy it would be one line per link wherever chown is not possible.
 			if err := parent.Lchown(name, uid, gid); err != nil && c.preserve {
 				log.Printf("WARNING: cannot keep ownership of %s: %v", srcRel, err)
+			}
+		}
+		if c.track {
+			if lfi, err := parent.Lstat(name); err == nil && lfi.Mode()&os.ModeSymlink != 0 {
+				c.record(name, stampOf(lfi))
 			}
 		}
 		return nil
@@ -425,6 +448,15 @@ func (c *copier) file(fi os.FileInfo, srcRel string, parent *os.Root, name strin
 	// and checks the result. A second Close is a harmless no-op error.
 	defer dst.Close()
 
+	// Only a file that was not there before is the copy's to take back.
+	own := ownFile{f: dst, ours: c.track && saved == (ownership.Preserved{})}
+	own.after()
+	defer func() {
+		if own.ours {
+			c.record(name, own.last)
+		}
+	}()
+
 	// Copy in chunks rather than io.Copy so progress and cancellation get a say
 	// between chunks. 1 MiB is large enough that the syscall overhead is
 	// irrelevant and small enough that a cancel is felt immediately.
@@ -432,7 +464,10 @@ func (c *copier) file(fi os.FileInfo, srcRel string, parent *os.Root, name strin
 	for {
 		n, rerr := src.Read(buf)
 		if n > 0 {
-			if _, werr := dst.Write(buf[:n]); werr != nil {
+			own.before()
+			_, werr := dst.Write(buf[:n])
+			own.after()
+			if werr != nil {
 				return werr
 			}
 			c.done += int64(n)
@@ -450,11 +485,13 @@ func (c *copier) file(fi os.FileInfo, srcRel string, parent *os.Root, name strin
 		}
 	}
 
+	own.before()
 	if c.preserve {
 		ownership.CaptureAll(fi).Restore(dst)
 	} else if !saved.Restore(dst) {
 		o.ApplyFile(dst)
 	}
+	own.after()
 	// Some write failures (delayed-allocation ENOSPC/EDQUOT, NFS/SMB/FUSE
 	// write-back) surface only at close. Ignoring them would report a truncated
 	// copy as success, and Move would then delete the only good source.
@@ -466,6 +503,7 @@ func (c *copier) file(fi os.FileInfo, srcRel string, parent *os.Root, name strin
 			log.Printf("WARNING: cannot keep modification time of %s: %v", srcRel, err)
 		}
 	}
+	own.closed(parent, name)
 	return nil
 }
 

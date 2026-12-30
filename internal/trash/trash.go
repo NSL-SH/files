@@ -13,7 +13,7 @@
 // Deleting is a rename, so it is instant regardless of size. That is only true
 // because the state dir lives inside the data root (see config.StateDirInsideRoot)
 // and a PCS has a single filesystem; fsop.Move carries the EXDEV fallback for
-// the day that stops holding.
+// a server with more than one disk, where it is a copy that can take hours.
 package trash
 
 import (
@@ -37,6 +37,10 @@ import (
 	"github.com/yundera/files/internal/vfs"
 )
 
+// ErrBusy is returned for an item, or a path, that a delete or a restore is still
+// moving.
+var ErrBusy = errors.New("still being moved to or from the trash, try again once that is done")
+
 // Item is one trashed thing.
 type Item struct {
 	ID string `json:"id"`
@@ -56,9 +60,19 @@ type Store struct {
 	cfg   config.Config
 	owner ownership.Owner
 
-	// mu serialises directory-level operations (create, purge, empty) so a purge
-	// cannot delete the directory a concurrent Put is writing into.
+	// mu guards busy and serialises directory-level operations (purge, empty). It
+	// is NOT held while a payload moves, because between two disks that is a copy
+	// of any size: the entry is marked busy instead. Nor is it held when OnChange
+	// fires, because that lists the trash.
 	mu sync.Mutex
+
+	// busy maps the id of each entry whose payload is moving to the real path, in
+	// the user's tree, that it comes from or goes to. Such an entry must not be
+	// purged, and no other delete or restore may touch that path.
+	busy map[string]string
+
+	// move is fsop.Move, except in tests.
+	move func(root *os.Root, srcRel, destRel string, o ownership.Owner, prog fsop.Progress) error
 
 	// OnChange fires after anything in the trash changes, so the server can
 	// broadcast. Nil is tolerated.
@@ -66,7 +80,7 @@ type Store struct {
 }
 
 func New(f *vfs.FS, cfg config.Config) *Store {
-	return &Store{fs: f, cfg: cfg, owner: ownership.FromConfig(cfg)}
+	return &Store{fs: f, cfg: cfg, owner: ownership.FromConfig(cfg), busy: map[string]string{}, move: fsop.Move}
 }
 
 // rel returns a path inside the trash, relative to the data root.
@@ -78,6 +92,45 @@ func (s *Store) changed() {
 	if s.OnChange != nil {
 		s.OnChange()
 	}
+}
+
+// realPath follows the links in the folder part of rel, so that one file reached
+// by two paths has one name. The last segment is not followed: a link is itself
+// what is deleted or restored.
+func (s *Store) realPath(rel string) (string, error) {
+	parent, err := s.fs.Resolve(path.Dir(rel))
+	if err != nil {
+		return "", err
+	}
+	return path.Join(parent, path.Base(rel)), nil
+}
+
+// claim marks entry id busy with the real path real. It fails when another entry
+// is busy with that path, a folder above it or something inside it. mu must be
+// held.
+func (s *Store) claim(id, real string) error {
+	for _, p := range s.busy {
+		if p == real || strings.HasPrefix(p, real+"/") || strings.HasPrefix(real, p+"/") {
+			return fmt.Errorf("/%s: %w", p, ErrBusy)
+		}
+	}
+	s.busy[id] = real
+	return nil
+}
+
+// release ends a claim. Only the holder may call it, and only once: after record
+// has ended the claim of a Put, a Restore may already hold a new one for that id.
+func (s *Store) release(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.busy, id)
+}
+
+func (s *Store) isBusy(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, busy := s.busy[id]
+	return busy
 }
 
 // idTime is the layout of the timestamp that starts every id.
@@ -94,8 +147,9 @@ func newID(now time.Time) string {
 	return now.UTC().Format(idTime) + "-" + hex.EncodeToString(b[:])
 }
 
-// Put moves a virtual path into the trash.
-func (s *Store) Put(virtual string) (Item, error) {
+// Put moves a virtual path into the trash. prog is called while the payload is
+// copied from another disk, and can cancel that; it may be nil.
+func (s *Store) Put(virtual string, prog fsop.Progress) (Item, error) {
 	srcRel, err := s.fs.Clean(virtual)
 	if err != nil {
 		return Item{}, err
@@ -108,6 +162,10 @@ func (s *Store) Put(virtual string) (Item, error) {
 	}
 	root := s.fs.Root()
 	fi, err := root.Lstat(srcRel)
+	if err != nil {
+		return Item{}, err
+	}
+	real, err := s.realPath(srcRel)
 	if err != nil {
 		return Item{}, err
 	}
@@ -129,29 +187,51 @@ func (s *Store) Put(virtual string) (Item, error) {
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	err = s.claim(item.ID, real)
+	s.mu.Unlock()
+	if err != nil {
+		return Item{}, err
+	}
+	// From here record ends the claim on success, and each failure releases it.
 
 	payloadDir := s.rel(item.ID, "payload")
 	if err := root.MkdirAll(payloadDir, s.owner.DirMode); err != nil {
+		s.release(item.ID)
 		return Item{}, fmt.Errorf("prepare trash entry: %w", err)
 	}
-	err = fsop.Move(root, srcRel, path.Join(payloadDir, item.Name), s.owner)
+	err = s.move(root, srcRel, path.Join(payloadDir, item.Name), s.owner, prog)
 	if errors.Is(err, fsop.ErrSourceNotRemoved) {
 		return Item{}, s.keepCopy(item, err)
 	}
 	if err != nil {
 		// The source is intact, so the entry holds nothing worth keeping.
 		_ = root.RemoveAll(s.rel(item.ID))
+		s.release(item.ID)
 		return Item{}, err
 	}
-	if err := s.writeMeta(item); err != nil {
+	if err := s.record(item); err != nil {
 		// The payload moved but the metadata did not. Put it back rather than
 		// leave an item that can never be restored because nothing records
 		// where it came from.
-		return Item{}, errors.Join(fmt.Errorf("record trash entry: %w", err), s.rollback(item, srcRel))
+		err = errors.Join(fmt.Errorf("record trash entry: %w", err), s.rollback(item, srcRel))
+		s.release(item.ID)
+		return Item{}, err
 	}
 	s.changed()
 	return item, nil
+}
+
+// record writes the metadata of a complete entry, which makes it visible, and in
+// the same step ends its busy state, so that whoever sees it can restore it. On
+// error the entry stays busy.
+func (s *Store) record(item Item) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.writeMeta(item); err != nil {
+		return err
+	}
+	delete(s.busy, item.ID)
+	return nil
 }
 
 // keepCopy records an entry whose payload is complete but whose source was only
@@ -160,7 +240,8 @@ func (s *Store) Put(virtual string) (Item, error) {
 func (s *Store) keepCopy(item Item, moveErr error) error {
 	err := fmt.Errorf("delete %s (a full copy is in the trash, in %s): %w",
 		item.OriginalPath, "/"+s.rel(item.ID, "payload", item.Name), moveErr)
-	if metaErr := s.writeMeta(item); metaErr != nil {
+	if metaErr := s.record(item); metaErr != nil {
+		s.release(item.ID)
 		return errors.Join(err, fmt.Errorf("record trash entry: %w", metaErr))
 	}
 	s.changed()
@@ -173,7 +254,7 @@ func (s *Store) keepCopy(item Item, moveErr error) error {
 func (s *Store) rollback(item Item, srcRel string) error {
 	root := s.fs.Root()
 	payload := s.rel(item.ID, "payload", item.Name)
-	if err := fsop.Move(root, payload, srcRel, s.owner); err != nil {
+	if err := s.move(root, payload, srcRel, s.owner, nil); err != nil {
 		return fmt.Errorf("put %s back (data kept in %s): %w", item.OriginalPath, "/"+payload, err)
 	}
 	// The data is back in place; a leftover empty entry is harmless.
@@ -244,6 +325,9 @@ func (s *Store) List() ([]Item, error) {
 	for _, id := range names {
 		item, err := s.readMeta(id)
 		if err != nil {
+			if s.isBusy(id) {
+				continue // its payload is still arriving
+			}
 			// A corrupt or half-written entry must not hide the rest of the
 			// trash. Skip it; Purge clears it once it is past retention.
 			log.Printf("trash: skipping unreadable entry %q: %v", id, err)
@@ -262,24 +346,45 @@ func (s *Store) Restore(id string, policy fsop.Policy) (string, error) {
 	if !validID(id) {
 		return "", fmt.Errorf("invalid trash id")
 	}
+	payload, finalRel, err := s.beginRestore(id, policy)
+	if err != nil {
+		return "", err
+	}
+	err = s.move(s.fs.Root(), payload, finalRel, s.owner, nil)
+	if err == nil {
+		err = s.fs.Root().RemoveAll(s.rel(id))
+	}
+	s.release(id)
+	if err != nil {
+		return "", err
+	}
+	s.changed()
+	return "/" + finalRel, nil
+}
 
+// beginRestore picks where item id goes and marks it busy. The caller moves
+// payload to finalRel and then releases id.
+func (s *Store) beginRestore(id string, policy fsop.Policy) (payload, finalRel string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if _, busy := s.busy[id]; busy {
+		return "", "", ErrBusy
+	}
 	item, err := s.readMeta(id)
 	if err != nil {
-		return "", fmt.Errorf("no such trash item")
+		return "", "", fmt.Errorf("no such trash item")
 	}
 	// The name is joined onto the payload path, which also bypasses Clean. Put
 	// always records a single path segment, so anything else is not ours.
 	if item.Name == "" || item.Name == "." || item.Name == ".." || strings.ContainsAny(item.Name, `/\`) {
-		return "", fmt.Errorf("no such trash item")
+		return "", "", fmt.Errorf("no such trash item")
 	}
 	// The recorded path came from a Clean at delete time, but it has been on
 	// disk since — re-validate rather than trust it.
 	destRel, err := s.fs.Clean(item.OriginalPath)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	root := s.fs.Root()
 
@@ -287,52 +392,89 @@ func (s *Store) Restore(id string, policy fsop.Policy) (string, error) {
 	// with the configured ownership rather than failing the restore.
 	if parent := path.Dir(destRel); parent != "." && parent != "/" {
 		if err := fsop.MkdirAll(root, parent, s.owner); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
-	finalRel, err := fsop.Resolve(root, destRel, policy)
+	finalRel, err = fsop.Resolve(root, destRel, policy)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	if err := fsop.Move(root, s.rel(id, "payload", item.Name), finalRel, s.owner); err != nil {
-		return "", err
+	real, err := s.realPath(finalRel)
+	if err != nil {
+		return "", "", err
 	}
-	if err := root.RemoveAll(s.rel(id)); err != nil {
-		return "", err
+	if err := s.claim(id, real); err != nil {
+		return "", "", err
 	}
-	s.changed()
-	return "/" + finalRel, nil
+	return s.rel(id, "payload", item.Name), finalRel, nil
 }
 
-// Delete removes items permanently.
+// Delete removes items permanently. Busy items are left alone and reported as
+// ErrBusy, after the others are gone.
 func (s *Store) Delete(ids []string) error {
+	removed, err := s.remove(ids)
+	if err != nil {
+		return err
+	}
+	if removed < len(ids) {
+		return ErrBusy
+	}
+	return nil
+}
+
+// remove deletes the entries that are not busy and returns how many that were.
+func (s *Store) remove(ids []string) (removed int, err error) {
+	if removed, err = s.removeLocked(ids); err != nil {
+		return removed, err
+	}
+	s.changed()
+	return removed, nil
+}
+
+func (s *Store) removeLocked(ids []string) (removed int, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, id := range ids {
 		if !validID(id) {
-			return fmt.Errorf("invalid trash id")
+			return removed, fmt.Errorf("invalid trash id")
+		}
+		if _, busy := s.busy[id]; busy {
+			continue
 		}
 		if err := s.fs.Root().RemoveAll(s.rel(id)); err != nil {
-			return err
+			return removed, err
 		}
+		removed++
+	}
+	return removed, nil
+}
+
+// Empty removes everything except the entries that are busy.
+func (s *Store) Empty() error {
+	if err := s.emptyLocked(); err != nil {
+		return err
 	}
 	s.changed()
 	return nil
 }
 
-// Empty removes everything.
-func (s *Store) Empty() error {
+func (s *Store) emptyLocked() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	root := s.fs.Root()
-	if err := root.RemoveAll(s.rel()); err != nil {
+	names, err := s.names()
+	if err != nil {
 		return err
 	}
-	if err := root.MkdirAll(s.rel(), s.owner.DirMode); err != nil {
-		return err
+	for _, name := range names {
+		if _, busy := s.busy[name]; busy {
+			continue
+		}
+		if err := root.RemoveAll(s.rel(name)); err != nil {
+			return err
+		}
 	}
-	s.changed()
-	return nil
+	return root.MkdirAll(s.rel(), s.owner.DirMode)
 }
 
 // validID rejects anything that is not a name this package generated.
@@ -356,9 +498,9 @@ func validID(id string) bool {
 // expiredOrphans returns the ids of entries that List cannot show, because
 // their metadata is missing or corrupt, and that were deleted before cutoff.
 //
-// It holds mu so that a Put which has moved its payload but not yet written
-// meta.json is not mistaken for one. An orphan stays an orphan once mu is
-// released: only Put writes metadata, and only for an id it has just created.
+// It skips busy entries, so that a Put which has not yet written meta.json is not
+// mistaken for one. An orphan stays an orphan once mu is released: only Put writes
+// metadata, and only for an id it has just created.
 func (s *Store) expiredOrphans(cutoff time.Time) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -371,6 +513,9 @@ func (s *Store) expiredOrphans(cutoff time.Time) ([]string, error) {
 	for _, id := range names {
 		if !validID(id) {
 			continue // not something this package created
+		}
+		if _, busy := s.busy[id]; busy {
+			continue
 		}
 		if _, err := s.readMeta(id); err == nil {
 			continue
@@ -426,7 +571,7 @@ func (s *Store) Purge() (removed int, err error) {
 		}
 	}
 	if s.cfg.TrashRetention > 0 {
-		// Last, because Delete stops at the first failure and an orphan may be
+		// Last, because remove stops at the first failure and an orphan may be
 		// the remains of a delete that already failed once.
 		orphans, err := s.expiredOrphans(cutoff)
 		if err != nil {
@@ -437,10 +582,11 @@ func (s *Store) Purge() (removed int, err error) {
 	if len(doomed) == 0 {
 		return 0, nil
 	}
-	if err := s.Delete(doomed); err != nil {
+	removed, err = s.remove(doomed)
+	if err != nil {
 		return 0, err
 	}
-	return len(doomed), nil
+	return removed, nil
 }
 
 // RunPurgeLoop purges at startup and daily thereafter.

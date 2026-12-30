@@ -43,7 +43,7 @@ func TestPutThenRestoreReturnsTheFile(t *testing.T) {
 	s, _, root := newStore(t)
 	writeFile(t, root, "Documents/note.txt", "hello")
 
-	item, err := s.Put("/Documents/note.txt")
+	item, err := s.Put("/Documents/note.txt", nil)
 	if err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestPutAndRestoreADirectoryTree(t *testing.T) {
 	writeFile(t, root, "Documents/proj/a.txt", "a")
 	writeFile(t, root, "Documents/proj/sub/b.txt", "bb")
 
-	item, err := s.Put("/Documents/proj")
+	item, err := s.Put("/Documents/proj", nil)
 	if err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestPutAndRestoreADirectoryTree(t *testing.T) {
 func TestRestoreHonoursTheConflictPolicy(t *testing.T) {
 	s, _, root := newStore(t)
 	writeFile(t, root, "Documents/note.txt", "original")
-	item, _ := s.Put("/Documents/note.txt")
+	item, _ := s.Put("/Documents/note.txt", nil)
 	writeFile(t, root, "Documents/note.txt", "replacement")
 
 	if _, err := s.Restore(item.ID, fsop.Skip); err == nil {
@@ -127,7 +127,7 @@ func TestRestoreHonoursTheConflictPolicy(t *testing.T) {
 func TestRestoreRecreatesAMissingParent(t *testing.T) {
 	s, _, root := newStore(t)
 	writeFile(t, root, "Documents/deep/note.txt", "x")
-	item, _ := s.Put("/Documents/deep/note.txt")
+	item, _ := s.Put("/Documents/deep/note.txt", nil)
 	if err := os.RemoveAll(filepath.Join(root, "Documents", "deep")); err != nil {
 		t.Fatal(err)
 	}
@@ -144,8 +144,8 @@ func TestPurgeRespectsRetention(t *testing.T) {
 	s, _, root := newStore(t)
 	writeFile(t, root, "Documents/old.txt", "o")
 	writeFile(t, root, "Documents/new.txt", "n")
-	oldItem, _ := s.Put("/Documents/old.txt")
-	newItem, _ := s.Put("/Documents/new.txt")
+	oldItem, _ := s.Put("/Documents/old.txt", nil)
+	newItem, _ := s.Put("/Documents/new.txt", nil)
 
 	// Backdate one entry past the retention window.
 	oldItem.DeletedAt = time.Now().Add(-40 * 24 * time.Hour)
@@ -188,7 +188,7 @@ func TestTrashIdsAreValidated(t *testing.T) {
 func TestPutRefusesTheRoot(t *testing.T) {
 	s, _, _ := newStore(t)
 	for _, p := range []string{"/", "", "."} {
-		if _, err := s.Put(p); err == nil {
+		if _, err := s.Put(p, nil); err == nil {
 			t.Errorf("Put(%q) succeeded; deleting the data root must be refused", p)
 		}
 	}
@@ -198,10 +198,10 @@ func TestPutRefusesTheRoot(t *testing.T) {
 // into it — that would let a user trash their own trash.
 func TestPutRefusesTheStateDir(t *testing.T) {
 	s, _, _ := newStore(t)
-	if _, err := s.Put("/AppData/files"); err == nil {
+	if _, err := s.Put("/AppData/files", nil); err == nil {
 		t.Error("Put succeeded on the state directory; it must be refused")
 	}
-	if _, err := s.Put("/AppData/files/trash"); err == nil {
+	if _, err := s.Put("/AppData/files/trash", nil); err == nil {
 		t.Error("Put succeeded on the trash directory itself; it must be refused")
 	}
 }

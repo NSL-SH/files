@@ -14,14 +14,14 @@ func TestMoveByCopyTellsWhichHalfFailed(t *testing.T) {
 	writeFile(t, dir, "tree/file.txt", "data", 0o644)
 
 	// RemoveAll refuses a path ending in a dot, after the copy has succeeded.
-	if err := moveByCopy(root, "tree/.", "copy", owner); !errors.Is(err, ErrSourceNotRemoved) {
+	if err := moveByCopy(root, "tree/.", "copy", owner, nil); !errors.Is(err, ErrSourceNotRemoved) {
 		t.Errorf("failed source removal = %v; want ErrSourceNotRemoved", err)
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "copy", "file.txt")); err != nil || string(b) != "data" {
 		t.Errorf("copy = %q, %v; want it complete", b, err)
 	}
 
-	if err := moveByCopy(root, "tree", "missing/copy", owner); err == nil || errors.Is(err, ErrSourceNotRemoved) {
+	if err := moveByCopy(root, "tree", "missing/copy", owner, nil); err == nil || errors.Is(err, ErrSourceNotRemoved) {
 		t.Errorf("failed copy = %v; want an error other than ErrSourceNotRemoved", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "tree", "file.txt")); err != nil {

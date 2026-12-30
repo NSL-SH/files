@@ -171,7 +171,9 @@ func (r *Registry) States() []State {
 // than a few more megabytes copied, so the worker finishes the chunk it is on,
 // closes the file and stops. Already-copied items are left in place — a
 // cancelled copy is a partial copy, and pretending otherwise would mean an
-// undo that can itself fail.
+// undo that can itself fail. A move or a delete between two disks is different:
+// the original of the item it is on is still whole, so fsop.Move takes back the
+// partial copy.
 func (r *Registry) Cancel(id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -254,6 +256,12 @@ func cancelled(ch <-chan struct{}) error {
 	default:
 		return nil
 	}
+}
+
+// stopOn is the Progress of a move or a delete, for when it has to copy from
+// another disk. It only carries the cancel: these jobs report progress per item.
+func stopOn(cancel <-chan struct{}) fsop.Progress {
+	return func(int64, string) error { return cancelled(cancel) }
 }
 
 // measure totals the selection so the progress bar has a denominator.
@@ -448,7 +456,7 @@ func (r *Registry) StartMove(sources []string, dest string, policy fsop.Policy) 
 			st.Message = name
 			r.mu.Unlock()
 
-			if err := fsop.Move(root, srcRel, target, r.owner); err != nil {
+			if err := fsop.Move(root, srcRel, target, r.owner, stopOn(cancel)); err != nil {
 				return err
 			}
 			parents["/"+path.Dir(srcRel)] = true
@@ -483,7 +491,7 @@ func (r *Registry) StartDelete(paths []string) (string, error) {
 			r.mu.Lock()
 			st.Message = path.Base(rel)
 			r.mu.Unlock()
-			if _, err := r.trash.Put("/" + rel); err != nil {
+			if _, err := r.trash.Put("/"+rel, stopOn(cancel)); err != nil {
 				return err
 			}
 			parents["/"+path.Dir(rel)] = true

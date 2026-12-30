@@ -34,7 +34,7 @@ func TestMoveByCopyKeepsSpecialBitsAndPrivateModes(t *testing.T) {
 	}
 
 	o := ownership.Owner{UID: -1, GID: -1, DirMode: 0o775, FileMode: 0o664}
-	if err := moveByCopy(root, "d", "moved", o); err != nil {
+	if err := moveByCopy(root, "d", "moved", o, nil); err != nil {
 		t.Fatal(err)
 	}
 	for name, mode := range want {

@@ -15,7 +15,7 @@ func TestPutRollsBackWhenMetadataCannotBeWritten(t *testing.T) {
 	// fails while the moves still work.
 	s.owner.FileMode = 0o1644
 
-	if _, err := s.Put("/Documents/note.txt"); err == nil {
+	if _, err := s.Put("/Documents/note.txt", nil); err == nil {
 		t.Fatal("Put succeeded without recording metadata")
 	}
 	b, err := os.ReadFile(filepath.Join(root, "Documents", "note.txt"))
